@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-18 01:15'
-updated_date: '2026-12-28 10:08'
+updated_date: '2026-12-28 10:33'
 labels: []
 dependencies:
   - TASK-68
@@ -162,6 +162,11 @@ repeat the CLI cases for metadata and open-file limits.
 Make view removal recoverable at the capture boundary. Persist the original path, file and directory identities and
 private location before moving it. Restore interrupted captures before checking publication, keep conflicts recoverable,
 and check writes through already-open files. Exercise crash boundaries, retries, concurrent edits and bounded file use.
+
+Give shared view removal the last decision on deletion. Pass current destination checks from sync, move recovery,
+workspace transfers and heading rename. Retain the named original until all fallible checks finish. Separate cancelled
+capture from missing data. Test late destination edits, missing copies, replacing saves, failed verification and
+repeated recovery.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -422,4 +427,16 @@ publication tests and 180 sync tests. All 21 strict OpenSpec checks and 47 addit
 process-kill cases recovered after cache removal. Seven concurrent saves through an open file survived. Repeated sync
 preserved the changed permissions in the original reproduction. The CLI moved 257 views under a 256-file limit and
 recovered 64 moves under a 64-file limit. Windows was not run locally. The full just check remains with the maintainer.
+
+The shared view removal code now keeps the original named until it checks the saved file, flushes the marker, checks the
+destinations and rules out competing writes. Ordinary sync and recovery use the same destination revisions. Heading
+moves compare the metadata again after the marker. Workspace transfers also run their receiver checks at this point. An
+unused record no longer blocks sync after an editor replaces the original. Recovery still accepts older late-edit files.
+
+The timed just check-fast passed in 576.35 seconds, including eight removal tests, ten publication tests, 44 heading
+tests and 180 sync tests. All 21 strict OpenSpec checks and 47 additional CLI cases passed. On macOS the CLI preserved
+the original through competing destination saves and deletions, a write through an open file after the marker and a
+failed restoration in a read-only directory. Five interruption cases recovered without the cache. A simulated
+storage-full error restored the same file. The CLI moved 257 views under a 256-file limit and recovered 64 under a
+64-file limit. Windows and physical disk exhaustion were not tested. The full just check remains with the maintainer.
 <!-- SECTION:NOTES:END -->

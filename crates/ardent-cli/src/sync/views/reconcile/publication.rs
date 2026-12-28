@@ -420,8 +420,8 @@ impl Change {
                     .publish_new(dir, path)
                     .map_err(|error| at_path(path, error));
             }
-            return files::remove_checked(dir, path, movement.before, |root, captured| {
-                movement.verify_copy(dir, Access::for_revision(root, captured, movement.before)?)
+            return files::remove_checked(dir, path, movement.before, |captured, file| {
+                movement.verify_copy(dir, Access::read(captured, file)?)
             })
             .map_err(|error| at_path(path, error));
         }
@@ -613,6 +613,56 @@ mod tests {
             assert_eq!(fs::read_dir(dir.join("cache/tmp"))?.count(), 0);
             Ok(())
         })
+    }
+
+    #[test]
+    fn deleted_destination_after_the_marker_restores_the_whole_view() -> io::Result<()> {
+        let project = tempfile::tempdir()?;
+        let dir = project.path();
+        let plan = prepare(dir)?;
+        let original = fs::read(dir.join(C))?;
+        files::removal::AFTER_MARKER.set(Some(|dir| {
+            assert!(!dir.join(C).exists());
+            fs::remove_file(dir.join(D))
+        }));
+        let error = plan
+            .publish(dir, &layout::sync_dir, |_| Ok(()))
+            .expect_err("lost destination");
+        assert!(error.to_string().contains(D), "{error}");
+        assert_eq!(fs::read(dir.join(C))?, original);
+        for _ in 0..2 {
+            plan.publish(dir, &layout::sync_dir, |_| Ok(()))?;
+            assert!(!dir.join(C).exists() && dir.join(D).exists());
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_metadata_change_at_the_last_check_preserves_both_files() -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let project = tempfile::tempdir()?;
+        let dir = project.path();
+        let plan = prepare(dir)?;
+        fs::set_permissions(dir.join(C), fs::Permissions::from_mode(0o640))?;
+        files::removal::AFTER_MARKER.set(Some(|dir| {
+            fs::set_permissions(dir.join(D), fs::Permissions::from_mode(0o600))
+        }));
+        for _ in 0..2 {
+            let error = plan
+                .publish(dir, &layout::sync_dir, |_| Ok(()))
+                .expect_err("metadata changed");
+            assert!(error.to_string().contains("metadata differs"), "{error}");
+            assert_eq!(
+                fs::metadata(dir.join(C))?.permissions().mode() & 0o777,
+                0o640
+            );
+            assert_eq!(
+                fs::metadata(dir.join(D))?.permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        Ok(())
     }
 
     #[test]

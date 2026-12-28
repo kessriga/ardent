@@ -40,7 +40,7 @@ impl Access {
         Self::read(&root.join(path), &file)
     }
 
-    pub(super) fn read(_path: &Path, file: &File) -> io::Result<Self> {
+    pub(in crate::sync) fn read(_path: &Path, file: &File) -> io::Result<Self> {
         let metadata = file.metadata()?;
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;

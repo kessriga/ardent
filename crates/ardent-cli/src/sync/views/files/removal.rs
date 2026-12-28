@@ -6,16 +6,27 @@ use std::path::{Component, Path, PathBuf};
 
 use ardent_core::layout::{self, RecoveryRequired, WORKSPACE_MOVES_DIR};
 use ardent_core::{structure, yaml};
+use ardent_format::MAX_SOURCE_BYTES;
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
 use super::{Directory, Stage, read_regular, valid_view_path};
+use crate::sync::source;
 use crate::sync::source_insertion::FileIdentity;
 
 const RECORD: &str = "view-removal.yaml";
 const ORIGINAL: &str = "original";
 const VERIFIED: &str = "verified";
+// Older records may still have a saved edit from an open Unix file.
 const LATE: &str = "late-edit";
+
+#[cfg(test)]
+type RemovalHook = fn(&Path) -> io::Result<()>;
+
+#[cfg(test)]
+thread_local! {
+    pub(in crate::sync::views) static AFTER_MARKER: std::cell::Cell<Option<RemovalHook>> = const { std::cell::Cell::new(None) };
+}
 
 fn record() -> PathBuf {
     Path::new(WORKSPACE_MOVES_DIR).join(RECORD)
@@ -37,6 +48,10 @@ struct Removal {
     original: FileIdentity,
     stage: PathBuf,
     private: FileIdentity,
+}
+
+fn changed(path: &Path) -> io::Error {
+    io::Error::other(format!("{} changed during sync", path.display()))
 }
 
 fn invalid() -> io::Error {
@@ -110,9 +125,93 @@ impl Record {
         Ok(removal)
     }
 
+    fn execute(
+        self,
+        root: &Path,
+        file: File,
+        expected: &str,
+        verify: impl FnOnce(&Path, &File) -> io::Result<()>,
+    ) -> io::Result<()> {
+        self.check(root)?;
+        if let Err(error) = self.removal.capture(root, &file) {
+            // Cancel only an unused capture. A failed move can still have reached disk.
+            let (_, private) = self.removal.pin(root)?;
+            if fs::read_dir(private.pinned_path()?)?.next().is_some() {
+                return Err(self.removal.retained(root, error));
+            }
+            drop(private);
+            self.clear(root)?;
+            return Err(error);
+        }
+        let result = self.retire(root, &file, expected, verify);
+        drop(file);
+        self.settle(root)
+            .map_err(|e| self.removal.retained(root, e))?;
+        result
+    }
+
+    fn retire(
+        &self,
+        root: &Path,
+        file: &File,
+        expected: &str,
+        verify: impl FnOnce(&Path, &File) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let _before = self.verify_capture(root, file, expected)?;
+        self.check(root)?;
+        #[cfg(test)]
+        if let Some(hook) = AFTER_MARKER.take() {
+            hook(root)?;
+        }
+
+        // Keep the original named until the last receiver and open-writer checks have passed.
+        let (parent, private) = self.removal.pin(root)?;
+        let original = private.pinned_path()?.join(ORIGINAL);
+        verify(&original, file)?;
+        let (_, name) = parts(&self.removal.source)?;
+        match parent.open_entry(name) {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+            Ok(_) => return Err(changed(&self.removal.source)),
+        }
+        self.removal
+            .require_original(&private.open_entry(OsStr::new(ORIGINAL))?)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let now = file.metadata()?;
+            if (_before.ctime(), _before.ctime_nsec()) != (now.ctime(), now.ctime_nsec()) {
+                return Err(changed(&self.removal.source));
+            }
+        }
+        fs::remove_file(original)
+    }
+
+    fn verify_capture(&self, root: &Path, file: &File, expected: &str) -> io::Result<fs::Metadata> {
+        let (parent, private) = self.removal.pin(root)?;
+        let dir = private.pinned_path()?;
+        layout::sync_dir(&dir)?;
+        layout::sync_dir(&parent.pinned_path()?)?;
+        self.removal
+            .require_original(&private.open_entry(OsStr::new(ORIGINAL))?)?;
+        let before = file.metadata()?;
+        let bytes = source::read(file, before.len(), MAX_SOURCE_BYTES)?;
+        if structure::content_hash(&bytes) != expected {
+            return Err(changed(&self.removal.source));
+        }
+        drop(bytes);
+        File::create_new(dir.join(VERIFIED))?.sync_all()?;
+        layout::sync_dir(&dir)?;
+        Ok(before)
+    }
+
     fn settle(&self, root: &Path) -> io::Result<()> {
         self.check(root)?;
         self.removal.restore(root)?;
+        self.clear(root)
+    }
+
+    fn clear(&self, root: &Path) -> io::Result<()> {
         self.check(root)?;
         let storage = Directory::open(root, Path::new(WORKSPACE_MOVES_DIR))?;
         fs::remove_file(storage.pinned_path()?.join(RECORD))?;
@@ -156,43 +255,11 @@ impl Removal {
         Ok(())
     }
 
-    fn capture(&self, root: &Path, file: &File) -> io::Result<Directory> {
+    fn capture(&self, root: &Path, file: &File) -> io::Result<()> {
         let (parent, private) = self.pin(root)?;
         let (_, name) = parts(&self.source)?;
         self.require_original(&parent.open_entry(name)?)?;
-        parent.move_noreplace(name, &private, OsStr::new(ORIGINAL), file)?;
-        layout::sync_dir(&private.pinned_path()?)?;
-        layout::sync_dir(&parent.pinned_path()?)?;
-        self.require_original(&private.open_entry(OsStr::new(ORIGINAL))?)?;
-        Ok(private)
-    }
-
-    fn retire(
-        &self,
-        private: &Directory,
-        file: &File,
-        expected: &str,
-        before: &fs::Metadata,
-    ) -> io::Result<()> {
-        let dir = private.pinned_path()?;
-        // Both names may be absent only after the captured file passed verification.
-        File::create_new(dir.join(VERIFIED))?.sync_all()?;
-        layout::sync_dir(&dir)?;
-        self.require_original(&private.open_entry(OsStr::new(ORIGINAL))?)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            let now = file.metadata()?;
-            if (before.ctime(), before.ctime_nsec()) != (now.ctime(), now.ctime_nsec()) {
-                return Err(io::Error::other("view changed during removal"));
-            }
-        }
-        fs::remove_file(dir.join(ORIGINAL))?;
-        #[cfg(unix)]
-        save_late_edit(&dir, file, expected)?;
-        #[cfg(windows)]
-        let _ = (file, expected, before);
-        Ok(())
+        parent.move_noreplace(name, &private, OsStr::new(ORIGINAL), file)
     }
 
     fn restore(&self, root: &Path) -> io::Result<()> {
@@ -207,7 +274,12 @@ impl Removal {
             }
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
                 if !verified {
-                    self.require_original(&parent.open_entry(name)?)?;
+                    // An editor can replace the source before capture. Leave it to the outer plan's revision check.
+                    if fs::read_dir(&dir)?.next().is_some()
+                        || !parent.open_entry(name)?.metadata()?.is_file()
+                    {
+                        return Err(invalid());
+                    }
                 } else if dir.join(LATE).try_exists()? {
                     let saved = private.open_entry(OsStr::new(LATE))?;
                     if !saved.metadata()?.is_file() {
@@ -240,48 +312,17 @@ impl Removal {
     }
 }
 
-// A Unix writer can still save through the original descriptor during verification.
-#[cfg(unix)]
-fn save_late_edit(dir: &Path, mut file: &File, expected: &str) -> io::Result<()> {
-    use std::io::Seek;
-    let mut hash = blake3::Hasher::new();
-    hash.update_reader(&mut file)?;
-    if hash.finalize().to_hex().as_str() == expected {
-        return Ok(());
-    }
-    file.rewind()?;
-    let mut saved = NamedTempFile::new_in(dir)?;
-    io::copy(&mut file, &mut saved)?;
-    saved.as_file().sync_all()?;
-    saved
-        .persist_noclobber(dir.join(LATE))
-        .map_err(|e| e.error)?;
-    layout::sync_dir(dir)?;
-    Err(io::Error::other("view changed during removal"))
-}
-
 pub(super) fn take(
     root: &Path,
     path: &Path,
     expected: &str,
-    verify: impl FnOnce(&Path, &Path) -> io::Result<()>,
+    verify: impl FnOnce(&Path, &File) -> io::Result<()>,
 ) -> io::Result<()> {
     let (parent, name) = parts(path)?;
     let parent = Directory::open(root, parent)?;
     let file = parent.open_entry(name)?;
     let record = Record::prepare(root, path, &parent, &file)?;
-    record.check(root)?;
-    let result = record.removal.capture(root, &file).and_then(|private| {
-        let before = file.metadata()?;
-        verify(&private.pinned_path()?, Path::new(ORIGINAL))?;
-        record.check(root)?;
-        record.removal.retire(&private, &file, expected, &before)
-    });
-    drop(file);
-    record
-        .settle(root)
-        .map_err(|e| record.removal.retained(root, e))?;
-    result
+    record.execute(root, file, expected, verify)
 }
 
 pub(in crate::sync) fn require_settled(root: &Path) -> io::Result<()> {

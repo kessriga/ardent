@@ -109,15 +109,11 @@ fn interrupted_after_verified_unlink_finishes_once() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
     let (receipt, file) = prepare(root)?;
-    let private = receipt.removal.capture(root, &file)?;
-    receipt.removal.retire(
-        &private,
-        &file,
-        &structure::content_hash(b"before"),
-        &file.metadata()?,
-    )?;
+    receipt.removal.capture(root, &file)?;
+    receipt.retire(root, &file, &structure::content_hash(b"before"), |_, _| {
+        Ok(())
+    })?;
     drop(file);
-    drop(private);
     finished(root)?;
     finished(root)?;
     assert!(!root.join(VIEW).exists());
@@ -125,31 +121,101 @@ fn interrupted_after_verified_unlink_finishes_once() -> io::Result<()> {
 }
 
 #[test]
-#[cfg(unix)]
-fn saves_through_an_open_file_survive_verification_and_unlink() -> io::Result<()> {
-    use std::io::Write;
+fn replacing_save_before_capture_cancels_the_unused_record() -> io::Result<()> {
+    for interrupted in [false, true] {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let (receipt, file) = prepare(root)?;
+        layout::write_atomic(root, VIEW, b"saved by editor")?;
+        if interrupted {
+            drop(file);
+        } else {
+            let error = receipt
+                .execute(root, file, &structure::content_hash(b"before"), |_, _| {
+                    Ok(())
+                })
+                .expect_err("file replaced");
+            assert!(!error.get_ref().is_some_and(|e| e.is::<RecoveryRequired>()));
+            require_settled(root)?;
+        }
+        finished(root)?;
+        assert_eq!(fs::read(root.join(VIEW))?, b"saved by editor");
+        take(
+            root,
+            Path::new(VIEW),
+            &structure::content_hash(b"saved by editor"),
+            |_, _| Ok(()),
+        )?;
+        finished(root)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_failed_final_check_restores_the_original_file_without_copying() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
-    layout::write_atomic(root, VIEW, b"before")?;
+    let (receipt, file) = prepare(root)?;
+    let identity = receipt.removal.original;
+    let err = receipt
+        .execute(
+            root,
+            file,
+            &structure::content_hash(b"before"),
+            |path, _| {
+                assert!(path.with_file_name(VERIFIED).is_file());
+                assert_eq!(fs::read(path)?, b"before");
+                Err(io::ErrorKind::StorageFull.into())
+            },
+        )
+        .expect_err("failed verification");
+    assert_eq!(err.kind(), io::ErrorKind::StorageFull);
+    finished(root)?;
+    assert_eq!(FileIdentity::read(&File::open(root.join(VIEW))?)?, identity);
+    Ok(())
+}
+
+#[test]
+fn earlier_saved_late_edits_still_recover() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let (receipt, file) = prepare(root)?;
+    receipt.removal.capture(root, &file)?;
+    drop(file);
+    let private = root.join(&receipt.removal.stage);
+    fs::write(private.join(VERIFIED), b"")?;
+    fs::remove_file(private.join(ORIGINAL))?;
+    fs::write(private.join(LATE), b"saved")?;
+    finished(root)?;
+    assert_eq!(fs::read(root.join(VIEW))?, b"saved");
+    Ok(())
+}
+
+#[test]
+#[cfg(unix)]
+fn saves_through_an_open_file_keep_the_original_and_its_permissions() -> io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let (receipt, file) = prepare(root)?;
+    let identity = receipt.removal.original;
+    fs::set_permissions(root.join(VIEW), fs::Permissions::from_mode(0o640))?;
     let mut editor = File::options().write(true).open(root.join(VIEW))?;
-    let expected = structure::content_hash(b"before");
-    let result = take(root, Path::new(VIEW), &expected, |dir, name| {
-        assert_eq!(read_regular(dir, name)?, b"before");
-        editor.write_all(b"edited")
-    });
+    let result = receipt.execute(
+        root,
+        file,
+        &structure::content_hash(b"before"),
+        |original, _| {
+            assert!(original.with_file_name(VERIFIED).is_file());
+            editor.write_all(b"edited")
+        },
+    );
     assert!(result.is_err());
     finished(root)?;
     assert_eq!(fs::read(root.join(VIEW))?, b"edited");
-    let (receipt, file) = prepare(root)?;
-    let private = receipt.removal.capture(root, &file)?;
-    let path = private.pinned_path()?;
-    fs::write(path.join(ORIGINAL), b"late")?;
-    receipt
-        .removal
-        .retire(&private, &file, &expected, &file.metadata()?)
-        .expect_err("open file changed");
-    assert!(!path.join(ORIGINAL).exists());
-    finished(root)?;
-    assert_eq!(fs::read(root.join(VIEW))?, b"late");
+    let restored = File::open(root.join(VIEW))?;
+    assert_eq!(FileIdentity::read(&restored)?, identity);
+    assert_eq!(restored.metadata()?.permissions().mode() & 0o777, 0o640);
     Ok(())
 }

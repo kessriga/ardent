@@ -40,14 +40,21 @@ destinations and any intermediate text and hash. Ardent SHALL continue to read e
 Before capturing a view for removal, Ardent SHALL flush a private schema 1 record at
 `.ardent/.workspace-moves/view-removal.yaml`. The record SHALL bind the original and private paths to the identities of
 the file and both directories with a checksum. Ardent SHALL mark verification in the private directory before unlinking
-the original. It SHALL retain the record until it has flushed the removal or restoration.
+the original. It SHALL retain the record until it has flushed the removal or restoration, or confirmed that capture
+never moved the file.
 
 #### Scenario: The original is missing
 
-- **WHEN** neither path contains the original and Ardent has no verification marker
+- **WHEN** both paths are empty and Ardent has no verification marker
 - **THEN** sync reports the incomplete removal and keeps the record
 - **WHEN** the verified removal completed before an interruption
 - **THEN** sync flushes the affected directories and clears the record
+
+#### Scenario: An editor replaces the file before capture
+
+- **WHEN** the private directory is empty and the original path holds the editor's replacement
+- **THEN** Ardent clears the unused capture record and leaves the replacement in place
+- **AND** the pending move still checks the current view before removing it
 
 #### Scenario: The recorded location changed
 

@@ -136,23 +136,11 @@ pub(super) fn visit(
 
 pub(in crate::sync) mod removal;
 
-fn remove_view(root: &Path, path: &Path, expected: &str) -> io::Result<()> {
-    remove_checked(root, path, expected, |dir, name| {
-        if structure::content_hash(&read_regular(dir, name)?) != expected {
-            return Err(io::Error::other(format!(
-                "{} changed during sync",
-                path.display()
-            )));
-        }
-        Ok(())
-    })
-}
-
 pub(super) fn remove_checked(
     root: &Path,
     path: &Path,
     expected: &str,
-    verify: impl FnOnce(&Path, &Path) -> io::Result<()>,
+    verify: impl FnOnce(&Path, &fs::File) -> io::Result<()>,
 ) -> io::Result<()> {
     let parents = view_parents(root, path)?;
     removal::take(root, path, expected, verify)?;
@@ -339,10 +327,12 @@ impl Stored {
         before_write: impl FnOnce() -> io::Result<()>,
     ) -> io::Result<()> {
         if view.entries.is_empty() {
-            before_write()?;
-            self.check_revision(root, path)?;
             if let Some(expected) = &self.digest {
-                remove_view(root, path, expected)?;
+                self.check_revision(root, path)?;
+                remove_checked(root, path, expected, |_, _| before_write())?;
+            } else {
+                before_write()?;
+                self.check_revision(root, path)?;
             }
             self.digest = None;
         } else if let Some(expected) = &self.digest {

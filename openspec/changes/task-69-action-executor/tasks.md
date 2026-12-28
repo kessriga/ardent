@@ -51,6 +51,8 @@
       a failed directory flush and make the receipt truncation test independent of path separators.
 - [x] 3.8 Record each view removal before capture. Recover the original before replay, protect late saves, and test
       interruptions, conflicting paths and cleanup.
+- [x] 3.9 Have shared removal check every destination before deleting the named original. Recover cancelled captures and
+      test concurrent saves, missing destinations, verification failures and retries.
 
 ## 4. Verify the integrated change
 

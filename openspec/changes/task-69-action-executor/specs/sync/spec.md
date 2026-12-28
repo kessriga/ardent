@@ -153,6 +153,20 @@ external edits and never publish a rejected rename.
 - **WHEN** a new file occupies the original path when Ardent tries to restore the saved copy
 - **THEN** Ardent leaves both files intact, reports the saved location and keeps the removal record for retry
 
+#### Scenario: The destination changes during removal
+
+- **WHEN** an editor changes or deletes a destination while sync removes an empty view, including during recovery
+- **THEN** sync checks the destination after flushing the verification marker and before deleting the original
+- **AND** a missing destination or a revision mismatch preserves the original and the pending move
+- **WHEN** a whole view's destination has different permissions at that check
+- **THEN** Ardent keeps both files and reports the conflict
+
+#### Scenario: A final check fails
+
+- **WHEN** the last check fails while Ardent holds the original in private storage
+- **THEN** Ardent restores the same file with its permissions and contents intact, without writing a replacement
+- **AND** if the original path is occupied it retains the private file and record for retry
+
 #### Scenario: A rename moves more whole views than Ardent can open at once
 
 - **WHEN** the system can open enough files for a single move and a rename moves hundreds of whole views

@@ -6,7 +6,6 @@ use std::path::{Component, Path, PathBuf};
 
 use ardent_core::view::{ViewEntry, ViewFile};
 use ardent_core::{layout, structure, yaml};
-#[cfg(test)]
 use ardent_format::MAX_SOURCE_BYTES;
 use serde::{Deserialize, Serialize};
 
@@ -262,25 +261,43 @@ impl Batch {
             target.publish(root, path, view, first, &text, || Ok(()))?;
         }
         for (source, remaining) in self.remaining {
-            for destination in targets
-                .get(source.as_path())
-                .ok_or_else(|| io::Error::other("missing move destinations"))?
-            {
-                files
-                    .get(*destination)
-                    .ok_or_else(|| io::Error::other("missing destination view"))?
-                    .check_revision(root, destination)?;
-            }
-            files
-                .get_mut(&source)
-                .ok_or_else(|| io::Error::other("missing source view"))?
-                .save(root, &source, remaining)?;
+            let destinations = targets
+                .remove(source.as_path())
+                .ok_or_else(|| io::Error::other("missing move destinations"))?;
+            save_remaining(root, files, &source, remaining, destinations, limit)?;
         }
         for receipt in receipts {
             fs::remove_file(root.join(receipt))?;
         }
         layout::sync_dir(&root.join(RECEIPTS))
     }
+}
+
+fn save_remaining<'a>(
+    root: &Path,
+    files: &mut Files,
+    source: &Path,
+    remaining: ViewFile,
+    destinations: impl IntoIterator<Item = &'a Path>,
+    limit: usize,
+) -> io::Result<()> {
+    let mut published = Vec::new();
+    for path in destinations {
+        let digest = files
+            .get(path)
+            .and_then(|stored| stored.digest.clone())
+            .ok_or_else(|| super::conflict(path))?;
+        published.push((path, digest));
+    }
+    files
+        .get_mut(source)
+        .ok_or_else(|| io::Error::other("missing source view"))?
+        .save_checked(root, source, remaining, limit, || {
+            for (path, digest) in published {
+                super::check_revision(root, path, Some(&digest))?;
+            }
+            Ok(())
+        })
 }
 
 #[cfg(test)]
@@ -463,10 +480,14 @@ pub(super) fn finish(root: &Path, files: &mut Files, pending: &Move) -> io::Resu
                 && target.view.entries.contains(entry)
             {
                 let next = without_entries(&source.view, &[entry])?;
-                files
-                    .get_mut(&pending.source)
-                    .ok_or_else(|| io::Error::other("missing source view"))?
-                    .save(root, &pending.source, next)?;
+                save_remaining(
+                    root,
+                    files,
+                    &pending.source,
+                    next,
+                    [pending.destination.as_path()],
+                    MAX_SOURCE_BYTES,
+                )?;
                 break;
             }
         }

@@ -245,13 +245,21 @@ an already published file or the nearest surviving parent of a removal before cl
 The project lock allows one view removal at a time. Before moving a view into private storage, flush a small record in
 `.ardent/.workspace-moves/`. This keeps the cost of each removal independent of the size of the heading plan. Record the
 view path, the private path and the identities of the file and both directories. Flush both directories after the move.
-Mark the captured file as verified before unlinking it. On Unix, check for saves through an open file during
-verification and read the open file again after unlinking it.
+The shared removal code verifies the captured file and flushes its marker. It then runs the caller's final checks while
+the original still has a name. Ordinary moves and retries supply each destination's saved revision. A heading rename
+also checks the access rules and extended metadata of a whole view. Workspace transfers supply their receiver checks.
+Only the removal code can delete the captured file. It checks the source path, the captured file's identity and, on
+Unix, changes through open files before deletion. On failure it can move the same file back without copying its bytes.
 
 Before replaying any plan, restore a captured view to its recorded parent without overwriting an occupied path. Verify
 the file and directory identities first. If the private copy and the original are both missing, require evidence that
 verification finished. Flush the restored or completed removal before clearing its record. Replay then applies the usual
 revision and metadata checks, including any edits made while the view was in private storage.
+
+If capture fails before the move, discard its unused record only after checking that the recorded directory is empty. An
+editor may replace the view between recording and capture. On restart, if private storage is empty and the source path
+holds a regular file, leave that file alone and let the pending plan check its contents. Continue to recover late edits
+saved by earlier versions.
 
 ## Risks / Trade-offs
 

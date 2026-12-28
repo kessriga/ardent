@@ -82,6 +82,54 @@ fn interrupted_move_removes_only_the_confirmed_duplicate_on_retry() -> TestResul
 }
 
 #[test]
+fn editor_saves_during_capture_preserve_both_views_in_sync_and_recovery() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let other = ENTRY.replace("4k2m9qx7tb", "9n2m9qx7td");
+    layout::write_atomic(root, SOURCE, ENTRY.as_bytes())?;
+    layout::write_atomic(root, DESTINATION, other.as_bytes())?;
+    let mut files = scan(root)?;
+    let entry = files[Path::new(SOURCE)].view.entries[0].clone();
+    removal::AFTER_MARKER.set(Some(|root| {
+        assert!(!root.join(SOURCE).exists());
+        fs::copy(root.join(DESTINATION), root.join("merged"))?;
+        let edit = ENTRY
+            .replace("4k2m9qx7tb", "9n2m9qx7td")
+            .replace("2026-12-01", "2027-01-01");
+        fs::write(root.join(DESTINATION), edit)
+    }));
+    assert!(
+        move_entries(
+            root,
+            &mut files,
+            Path::new(SOURCE),
+            Path::new(DESTINATION),
+            &[&entry]
+        )
+        .is_err()
+    );
+    let journal = receipt(root)?;
+    assert_eq!(fs::read_to_string(root.join(SOURCE))?, ENTRY);
+    assert_eq!(
+        fs::read_to_string(root.join(DESTINATION))?,
+        other.replace("2026-12-01", "2027-01-01")
+    );
+    fs::copy(root.join("merged"), root.join(DESTINATION))?;
+    removal::AFTER_MARKER.set(Some(|root| fs::remove_file(root.join(DESTINATION))));
+    let mut errors = Vec::new();
+    let blocked = recover(root, &mut errors, |_| false)?;
+    assert!(blocked.contains(Path::new(SOURCE)) && !errors.is_empty());
+    assert!(journal.exists());
+    assert_eq!(fs::read_to_string(root.join(SOURCE))?, ENTRY);
+    fs::copy(root.join("merged"), root.join(DESTINATION))?;
+    recover_clean(root)?;
+    recover_clean(root)?;
+    assert!(!root.join(SOURCE).exists() && !journal.exists());
+    assert_eq!(scan(root)?[Path::new(DESTINATION)].view.entries.len(), 2);
+    Ok(())
+}
+
+#[test]
 fn recovery_preserves_the_source_if_the_destination_changes_after_discovery() -> TestResult {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
@@ -199,7 +247,7 @@ fn deletion_restores_a_view_saved_after_the_revision_check() -> TestResult {
     let root = dir.path();
     layout::write_atomic(root, SOURCE, b"external edit")?;
     let prior = structure::content_hash(b"original");
-    assert!(remove_view(root, Path::new(SOURCE), &prior).is_err());
+    assert!(remove_checked(root, Path::new(SOURCE), &prior, |_, _| Ok(())).is_err());
     assert_eq!(fs::read(root.join(SOURCE))?, b"external edit");
     Ok(())
 }
