@@ -161,6 +161,22 @@ external edits and never publish a rejected rename.
 - **WHEN** a whole view's destination has different permissions at that check
 - **THEN** Ardent keeps both files and reports the conflict
 
+#### Scenario: An editor replaces a destination during verification
+
+- **WHEN** an editor replaces a destination or saves it in place after sync reads its bytes but before sync finishes
+  checking all destinations
+- **THEN** sync rechecks each destination's file identity, size and change time before deleting the original
+- **AND** a mismatch preserves the original, the editor's version and the pending move
+
+#### Scenario: A pending view entry has conflicting copies
+
+- **WHEN** the two views hold different versions of a moving entry with the same ID
+- **THEN** repeated sync reports the conflict and preserves both copies, their ID and the receipt even after cache
+  removal
+- **AND** sync still repairs unrelated views
+- **WHEN** the reader keeps one copy and runs sync again
+- **THEN** sync clears the receipt and preserves the remaining entry's ID
+
 #### Scenario: A final check fails
 
 - **WHEN** the last check fails while Ardent holds the original in private storage

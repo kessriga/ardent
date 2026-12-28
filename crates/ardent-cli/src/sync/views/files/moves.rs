@@ -9,7 +9,7 @@ use ardent_core::{layout, structure, yaml};
 use ardent_format::MAX_SOURCE_BYTES;
 use serde::{Deserialize, Serialize};
 
-use super::{Files, Stored, parse_view, read_regular, serialize};
+use super::{Destination, Files, Stored, parse_view, read_regular, serialize};
 
 const RECEIPTS: &str = ".view-moves";
 const LEGACY: &str = "cache/view-move.yaml";
@@ -38,6 +38,58 @@ impl Move {
             }
         }
         Ok(movement)
+    }
+
+    fn recorded_entry<'a>(&self, view: &'a ViewFile) -> io::Result<Option<&'a ViewEntry>> {
+        for entry in &view.entries {
+            if structure::content_hash(yaml::to_string(entry)?.as_bytes()) == self.entry {
+                return Ok(Some(entry));
+            }
+        }
+        Ok(None)
+    }
+
+    fn confirmed_copy<'a>(
+        &self,
+        source: &'a ViewFile,
+        target: &ViewFile,
+    ) -> io::Result<Option<&'a ViewEntry>> {
+        let conflict = |id: &str| {
+            io::Error::other(format!(
+                "Cannot finish moving entry {id}. Keep the intended copy in one view and run ardent sync."
+            ))
+        };
+        let original = self.recorded_entry(source)?;
+        let (entry, other) = if let Some(entry) = original {
+            (entry, target)
+        } else if let Some(entry) = self.recorded_entry(target)? {
+            (entry, source)
+        } else {
+            // The receipt has only a digest. If both copies changed, no shared ID is safe to reassign.
+            let ids: HashSet<_> = source
+                .entries
+                .iter()
+                .filter_map(|e| e.id.as_deref())
+                .collect();
+            if let Some(id) = target
+                .entries
+                .iter()
+                .filter_map(|e| e.id.as_deref())
+                .find(|id| ids.contains(id))
+            {
+                return Err(conflict(id));
+            }
+            return Ok(None);
+        };
+        if let Some(id) = &entry.id
+            && other
+                .entries
+                .iter()
+                .any(|peer| peer.id == entry.id && peer != entry)
+        {
+            return Err(conflict(id));
+        }
+        Ok(original.filter(|entry| target.entries.contains(entry)))
     }
 
     fn record(&self, root: &Path) -> io::Result<PathBuf> {
@@ -258,7 +310,7 @@ impl Batch {
                 };
                 receipts.push(movement.record(root)?);
             }
-            target.publish(root, path, view, first, &text, || Ok(()))?;
+            target.publish(root, path, view, first, &text, &[])?;
         }
         for (source, remaining) in self.remaining {
             let destinations = targets
@@ -287,17 +339,13 @@ fn save_remaining<'a>(
             .get(path)
             .and_then(|stored| stored.digest.clone())
             .ok_or_else(|| super::conflict(path))?;
-        published.push((path, digest));
+        published.push(Destination::revision(path, digest));
     }
+    let text = serialize(&remaining, limit)?;
     files
         .get_mut(source)
         .ok_or_else(|| io::Error::other("missing source view"))?
-        .save_checked(root, source, remaining, limit, || {
-            for (path, digest) in published {
-                super::check_revision(root, path, Some(&digest))?;
-            }
-            Ok(())
-        })
+        .publish(root, source, remaining, source, &text, &published)
 }
 
 #[cfg(test)]
@@ -475,21 +523,16 @@ pub(super) fn finish(root: &Path, files: &mut Files, pending: &Move) -> io::Resu
         if same_file::is_same_file(root.join(&pending.source), root.join(&pending.destination))? {
             return Ok(());
         }
-        for entry in &source.view.entries {
-            if structure::content_hash(yaml::to_string(entry)?.as_bytes()) == pending.entry
-                && target.view.entries.contains(entry)
-            {
-                let next = without_entries(&source.view, &[entry])?;
-                save_remaining(
-                    root,
-                    files,
-                    &pending.source,
-                    next,
-                    [pending.destination.as_path()],
-                    MAX_SOURCE_BYTES,
-                )?;
-                break;
-            }
+        if let Some(entry) = pending.confirmed_copy(&source.view, &target.view)? {
+            let next = without_entries(&source.view, &[entry])?;
+            save_remaining(
+                root,
+                files,
+                &pending.source,
+                next,
+                [pending.destination.as_path()],
+                MAX_SOURCE_BYTES,
+            )?;
         }
     }
     Ok(())

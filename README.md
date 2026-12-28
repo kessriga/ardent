@@ -1036,9 +1036,13 @@ file’s view, even while the plugin is disabled. Sync fills in a missing entry 
 otherwise valid entry. If a move is interrupted, the next sync uses a receipt in `.ardent/.view-moves/` to finish it,
 even after you clear `.ardent/cache/`. Property saves to either view file resume after sync recovers the move.
 
-When a move empties a view, sync checks the destination again before deleting the original. If another editor changed
-the destination or removed it, sync keeps the original and reports the conflict. Compare the files and run `ardent sync`
-again after resolving the conflict.
+When a move empties a view, sync checks each destination again before deleting the original. If a destination has
+changed or disappeared, sync keeps the original and reports the conflict. Wait for sync to finish before saving view
+files in another editor. A save after the last check can overwrite a moved entry.
+
+If you edit a view entry while its move is pending, the two views can contain different versions of the same entry. Sync
+keeps both versions and reports the entry ID. Compare the copies, keep the version you want in one view and remove the
+other copy. Keep the entry ID. Then run `ardent sync` again.
 
 The outline colors labels by node kind and marks the selected row with `>`. The packaged Rust plugin highlights
 keywords, strings and comments. The Markdown plugin highlights headings, inline code and code blocks. Files opened with

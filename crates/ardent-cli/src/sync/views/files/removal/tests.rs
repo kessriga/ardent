@@ -110,9 +110,7 @@ fn interrupted_after_verified_unlink_finishes_once() -> io::Result<()> {
     let root = dir.path();
     let (receipt, file) = prepare(root)?;
     receipt.removal.capture(root, &file)?;
-    receipt.retire(root, &file, &structure::content_hash(b"before"), |_, _| {
-        Ok(())
-    })?;
+    receipt.retire(root, &file, &structure::content_hash(b"before"), &[])?;
     drop(file);
     finished(root)?;
     finished(root)?;
@@ -131,9 +129,7 @@ fn replacing_save_before_capture_cancels_the_unused_record() -> io::Result<()> {
             drop(file);
         } else {
             let error = receipt
-                .execute(root, file, &structure::content_hash(b"before"), |_, _| {
-                    Ok(())
-                })
+                .execute(root, file, &structure::content_hash(b"before"), &[])
                 .expect_err("file replaced");
             assert!(!error.get_ref().is_some_and(|e| e.is::<RecoveryRequired>()));
             require_settled(root)?;
@@ -144,7 +140,7 @@ fn replacing_save_before_capture_cancels_the_unused_record() -> io::Result<()> {
             root,
             Path::new(VIEW),
             &structure::content_hash(b"saved by editor"),
-            |_, _| Ok(()),
+            &[],
         )?;
         finished(root)?;
     }
@@ -157,17 +153,14 @@ fn a_failed_final_check_restores_the_original_file_without_copying() -> io::Resu
     let root = dir.path();
     let (receipt, file) = prepare(root)?;
     let identity = receipt.removal.original;
+    let stage = root.join(&receipt.removal.stage);
+    after_marker(move |_| {
+        assert!(stage.join(VERIFIED).is_file());
+        assert_eq!(fs::read(stage.join(ORIGINAL))?, b"before");
+        Err(io::ErrorKind::StorageFull.into())
+    });
     let err = receipt
-        .execute(
-            root,
-            file,
-            &structure::content_hash(b"before"),
-            |path, _| {
-                assert!(path.with_file_name(VERIFIED).is_file());
-                assert_eq!(fs::read(path)?, b"before");
-                Err(io::ErrorKind::StorageFull.into())
-            },
-        )
+        .execute(root, file, &structure::content_hash(b"before"), &[])
         .expect_err("failed verification");
     assert_eq!(err.kind(), io::ErrorKind::StorageFull);
     finished(root)?;
@@ -202,15 +195,11 @@ fn saves_through_an_open_file_keep_the_original_and_its_permissions() -> io::Res
     let identity = receipt.removal.original;
     fs::set_permissions(root.join(VIEW), fs::Permissions::from_mode(0o640))?;
     let mut editor = File::options().write(true).open(root.join(VIEW))?;
-    let result = receipt.execute(
-        root,
-        file,
-        &structure::content_hash(b"before"),
-        |original, _| {
-            assert!(original.with_file_name(VERIFIED).is_file());
-            editor.write_all(b"edited")
-        },
-    );
+    after_read(move |root| {
+        assert!(!root.join(VIEW).exists());
+        editor.write_all(b"edited")
+    });
+    let result = receipt.execute(root, file, &structure::content_hash(b"before"), &[]);
     assert!(result.is_err());
     finished(root)?;
     assert_eq!(fs::read(root.join(VIEW))?, b"edited");
@@ -218,4 +207,33 @@ fn saves_through_an_open_file_keep_the_original_and_its_permissions() -> io::Res
     assert_eq!(FileIdentity::read(&restored)?, identity);
     assert_eq!(restored.metadata()?.permissions().mode() & 0o777, 0o640);
     Ok(())
+}
+
+#[test]
+fn rechecks_the_first_destination_after_reading_the_last() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let (receipt, file) = prepare(root)?;
+    let first = Path::new("views/one.md/links.yaml");
+    let last = Path::new("views/two.md/links.yaml");
+    layout::write_atomic(root, first, b"one")?;
+    layout::write_atomic(root, last, b"two")?;
+    let destinations = [
+        Destination::contents(first, "one", None),
+        Destination::contents(last, "two", None),
+    ];
+    after_read(move |root| layout::write_atomic(root, first, b"new"));
+    let error = receipt
+        .execute(
+            root,
+            file,
+            &structure::content_hash(b"before"),
+            &destinations,
+        )
+        .expect_err("the first destination was replaced");
+    assert!(error.to_string().contains("one.md"), "{error}");
+    assert_eq!(fs::read(root.join(VIEW))?, b"before");
+    assert_eq!(fs::read(root.join(first))?, b"new");
+    assert_eq!(fs::read(root.join(last))?, b"two");
+    finished(root)
 }

@@ -53,6 +53,8 @@
       interruptions, conflicting paths and cleanup.
 - [x] 3.9 Have shared removal check every destination before deleting the named original. Recover cancelled captures and
       test concurrent saves, missing destinations, verification failures and retries.
+- [x] 3.10 Pass destination revisions to removal. Recheck each file after reading all destinations. Keep edited copies
+      under their original ID until the reader resolves the conflict. Test both save methods and repeated recovery.
 
 ## 4. Verify the integrated change
 

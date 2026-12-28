@@ -400,7 +400,12 @@ impl Transfer {
         Ok(tags)
     }
 
-    fn verify_receivers(&self, dir: &Path, source: &Path, donors: &Donors) -> io::Result<()> {
+    fn receivers<'a>(
+        &'a self,
+        source: &Path,
+        donors: &'a Donors,
+    ) -> io::Result<Vec<files::Destination<'a>>> {
+        let mut receivers = Vec::new();
         for (receiver, sources) in donors {
             if !sources.contains(source) {
                 continue;
@@ -410,11 +415,9 @@ impl Transfer {
                 .get(receiver)
                 .and_then(Option::as_ref)
                 .ok_or_else(|| conflict(receiver))?;
-            if read_regular(dir, receiver)? != expected.as_bytes() {
-                return Err(conflict(receiver));
-            }
+            receivers.push(files::Destination::contents(receiver, expected, None));
         }
-        Ok(())
+        Ok(receivers)
     }
 
     pub fn publish(
@@ -491,7 +494,7 @@ impl Transfer {
                     view,
                     self.donors.get(path).unwrap_or(path),
                     text.as_deref().unwrap_or_default(),
-                    || self.verify_receivers(&dir, path, &donors),
+                    &self.receivers(path, &donors)?,
                 )?;
             }
             checkpoint(path)?;

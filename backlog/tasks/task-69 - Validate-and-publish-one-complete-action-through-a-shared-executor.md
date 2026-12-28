@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-18 01:15'
-updated_date: '2026-12-28 10:33'
+updated_date: '2026-12-28 10:57'
 labels: []
 dependencies:
   - TASK-68
@@ -167,6 +167,11 @@ Give shared view removal the last decision on deletion. Pass current destination
 workspace transfers and heading rename. Retain the named original until all fallible checks finish. Separate cancelled
 capture from missing data. Test late destination edits, missing copies, replacing saves, failed verification and
 repeated recovery.
+
+Give view removal the destination revisions for sync, heading renames and transfers. Read each revision and its file
+identity together, then recheck all names and change times before deletion. Keep a pending move when one copy of its
+entry changes. Test replacing and in-place saves, repeated recovery and manual resolution. Run timed just check-fast and
+the documentation checks.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -439,4 +444,16 @@ the original through competing destination saves and deletions, a write through 
 failed restoration in a read-only directory. Five interruption cases recovered without the cache. A simulated
 storage-full error restored the same file. The CLI moved 257 views under a 256-file limit and recovered 64 under a
 64-file limit. Windows and physical disk exhaustion were not tested. The full just check remains with the maintainer.
+
+View removal now reads the expected destinations itself. After reading them all, it reopens each path and compares its
+file identity, size and change time with the file it read. Sync, heading renames and workspace transfers supply the
+expected revisions. Recovery keeps conflicting copies and the receipt until the reader resolves the edit. The record
+format is unchanged.
+
+The timed just check-fast passed in 550.15 seconds, including 28 view file tests, 44 heading tests, ten publication
+tests and 180 sync tests. All 21 strict OpenSpec checks passed. On macOS, ten replacements and six same-size edits while
+verification was paused preserved both versions. Three cases with edits to either or both copies kept the ID through
+three cold retries and two syncs after resolution. In a separate timed run one save overlapped deletion and sync
+succeeded. An editor can still overwrite a moved entry after the last check. Windows was not tested. The full just check
+remains with the maintainer.
 <!-- SECTION:NOTES:END -->

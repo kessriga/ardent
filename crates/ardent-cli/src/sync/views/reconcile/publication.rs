@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use ardent_core::{config, layout, structure};
 use serde::{Deserialize, Serialize};
 
-use super::files::{at_path, conflict, valid_view_path};
+use super::files::{Destination, at_path, conflict, valid_view_path};
 use super::{CheckedView, Files, Plan, files, parse_view};
 use crate::sync::actions::TagRevisions;
 use crate::sync::settings;
@@ -303,9 +303,9 @@ impl Publication {
         for (path, change) in &self.0 {
             if change.destinations.is_empty() {
                 let movement = change.donor.as_deref().and_then(|source| moves.get(source));
-                change.write(dir, path, change.after.as_ref(), movement, sync, || Ok(()))?;
+                change.write(dir, path, change.after.as_ref(), movement, sync, &[])?;
             } else if let Some(merged) = &change.merged {
-                change.write(dir, path, Some(merged), None, sync, || Ok(()))?;
+                change.write(dir, path, Some(merged), None, sync, &[])?;
             } else {
                 continue;
             }
@@ -315,25 +315,21 @@ impl Publication {
             if change.destinations.is_empty() {
                 continue;
             }
-            change.write(
-                dir,
-                path,
-                change.after.as_ref(),
-                moves.get(path.as_path()),
-                sync,
-                || {
-                    for dest in &change.destinations {
-                        let bytes = current(dir, dest)?;
-                        let target = self.0.get(dest).ok_or_else(|| conflict(dest))?;
-                        if !target.finished(bytes.as_deref())
-                            && !target.has_arrivals(bytes.as_deref())
-                        {
-                            return Err(conflict(dest));
-                        }
-                    }
-                    Ok(())
-                },
-            )?;
+            let mut destinations = Vec::new();
+            for dest in &change.destinations {
+                if let Some(movement) = moves.get(path.as_path()) {
+                    destinations.push(Destination::copy(dest, &movement.after.text));
+                    continue;
+                }
+                let target = self.0.get(dest).ok_or_else(|| conflict(dest))?;
+                let after = target.after.as_ref().ok_or_else(|| conflict(dest))?;
+                destinations.push(Destination::contents(
+                    dest,
+                    &after.text,
+                    target.merged.as_ref().map(|value| value.text.as_str()),
+                ));
+            }
+            change.write(dir, path, change.after.as_ref(), None, sync, &destinations)?;
             after_write(path)?;
         }
         for (path, change) in &self.0 {
@@ -402,7 +398,7 @@ impl Change {
         contents: Option<&Contents>,
         movement: Option<&WholeMove<'_>>,
         sync: &impl Fn(&Path) -> io::Result<()>,
-        check: impl FnOnce() -> io::Result<()>,
+        destinations: &[Destination<'_>],
     ) -> io::Result<()> {
         let bytes = current(dir, path)?;
         let bytes = bytes.as_deref();
@@ -412,18 +408,11 @@ impl Change {
         }
         let mut stored = self.stored(path, bytes)?;
         if let Some(movement) = movement {
-            check()?;
-            if path == movement.destination {
-                return movement
-                    .stage(dir)
-                    .map_err(|error| at_path(movement.source, error))?
-                    .publish_new(dir, path)
-                    .map_err(|error| at_path(path, error));
-            }
-            return files::remove_checked(dir, path, movement.before, |captured, file| {
-                movement.verify_copy(dir, Access::read(captured, file)?)
-            })
-            .map_err(|error| at_path(path, error));
+            return movement
+                .stage(dir)
+                .map_err(|error| at_path(movement.source, error))?
+                .publish_new(dir, path)
+                .map_err(|error| at_path(path, error));
         }
         if self.merged.is_some() && self.after.as_ref() == contents && !self.has_arrivals(bytes) {
             return Err(conflict(path));
@@ -446,7 +435,7 @@ impl Change {
                 view,
                 self.donor.as_deref().unwrap_or(path),
                 text.unwrap_or_default(),
-                check,
+                destinations,
             )
             .map_err(|error| at_path(path, error))
     }
@@ -621,10 +610,10 @@ mod tests {
         let dir = project.path();
         let plan = prepare(dir)?;
         let original = fs::read(dir.join(C))?;
-        files::removal::AFTER_MARKER.set(Some(|dir| {
+        files::removal::after_marker(|dir| {
             assert!(!dir.join(C).exists());
             fs::remove_file(dir.join(D))
-        }));
+        });
         let error = plan
             .publish(dir, &layout::sync_dir, |_| Ok(()))
             .expect_err("lost destination");
@@ -645,9 +634,9 @@ mod tests {
         let dir = project.path();
         let plan = prepare(dir)?;
         fs::set_permissions(dir.join(C), fs::Permissions::from_mode(0o640))?;
-        files::removal::AFTER_MARKER.set(Some(|dir| {
+        files::removal::after_marker(|dir| {
             fs::set_permissions(dir.join(D), fs::Permissions::from_mode(0o600))
-        }));
+        });
         for _ in 0..2 {
             let error = plan
                 .publish(dir, &layout::sync_dir, |_| Ok(()))

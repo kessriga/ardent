@@ -134,16 +134,19 @@ pub(super) fn visit(
     Ok(unreadable)
 }
 
+mod destination;
+pub(super) use destination::Destination;
+use destination::Observations;
 pub(in crate::sync) mod removal;
 
-pub(super) fn remove_checked(
+fn remove_checked(
     root: &Path,
     path: &Path,
     expected: &str,
-    verify: impl FnOnce(&Path, &fs::File) -> io::Result<()>,
+    destinations: &[Destination<'_>],
 ) -> io::Result<()> {
     let parents = view_parents(root, path)?;
-    removal::take(root, path, expected, verify)?;
+    removal::take(root, path, expected, destinations)?;
     clean_parents(root, path, parents)
 }
 
@@ -184,6 +187,10 @@ fn clean_parents(
     Ok(())
 }
 
+fn changed(path: &Path) -> io::Error {
+    io::Error::other(format!("{} changed during sync", path.display()))
+}
+
 pub(super) fn conflict(path: &Path) -> io::Error {
     io::Error::other(format!(
         "Cannot reconcile reorder at {}. The external edit is preserved.",
@@ -220,10 +227,7 @@ pub(super) fn check_revision(root: &Path, path: &Path, expected: Option<&str>) -
         Err(err) => return Err(at_path(path, err)),
     };
     if actual.as_deref() != expected {
-        return Err(io::Error::other(format!(
-            "{} changed during sync",
-            root.join(path).display()
-        )));
+        return Err(changed(&root.join(path)));
     }
     Ok(())
 }
@@ -231,7 +235,8 @@ pub(super) fn check_revision(root: &Path, path: &Path, expected: Option<&str>) -
 impl Stored {
     /// Editors do not take Ardent's lock, so recheck their input before replacing it.
     pub fn save(&mut self, root: &Path, path: &Path, view: ViewFile) -> io::Result<()> {
-        self.save_checked(root, path, view, MAX_SOURCE_BYTES, || Ok(()))
+        let text = serialize(&view, MAX_SOURCE_BYTES)?;
+        self.publish(root, path, view, path, &text, &[])
     }
 
     fn check_revision(&self, root: &Path, path: &Path) -> io::Result<()> {
@@ -246,8 +251,11 @@ impl Stored {
         limit: usize,
         before_write: impl FnOnce() -> io::Result<()>,
     ) -> io::Result<()> {
+        if view.entries.is_empty() {
+            return Err(conflict(path));
+        }
         let text = serialize(&view, limit)?;
-        self.publish(root, path, view, path, &text, before_write)
+        self.write_nonempty(root, path, view, path, &text, before_write)
     }
 
     /// Exercise the destination's creation and replacement access before a paired source write.
@@ -324,24 +332,38 @@ impl Stored {
         view: ViewFile,
         source: &Path,
         text: &str,
+        destinations: &[Destination<'_>],
+    ) -> io::Result<()> {
+        if !view.entries.is_empty() {
+            return self.write_nonempty(root, path, view, source, text, || {
+                Observations::read(root, destinations, None)?.recheck(root)
+            });
+        }
+        if let Some(expected) = &self.digest {
+            self.check_revision(root, path)?;
+            remove_checked(root, path, expected, destinations)?;
+        } else {
+            Observations::read(root, destinations, None)?.recheck(root)?;
+            self.check_revision(root, path)?;
+        }
+        self.digest = None;
+        self.view = view;
+        Ok(())
+    }
+
+    fn write_nonempty(
+        &mut self,
+        root: &Path,
+        path: &Path,
+        view: ViewFile,
+        source: &Path,
+        text: &str,
         before_write: impl FnOnce() -> io::Result<()>,
     ) -> io::Result<()> {
-        if view.entries.is_empty() {
-            if let Some(expected) = &self.digest {
-                self.check_revision(root, path)?;
-                remove_checked(root, path, expected, |_, _| before_write())?;
-            } else {
-                before_write()?;
-                self.check_revision(root, path)?;
-            }
-            self.digest = None;
-        } else if let Some(expected) = &self.digest {
+        if let Some(expected) = &self.digest {
             let bytes = read_regular(root, path)?;
             if structure::content_hash(&bytes) != *expected {
-                return Err(io::Error::other(format!(
-                    "{} changed during sync",
-                    root.join(path).display()
-                )));
+                return Err(changed(&root.join(path)));
             }
             Target::open(root, path, &bytes)?.replace_checked(
                 &bytes,

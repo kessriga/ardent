@@ -245,11 +245,21 @@ an already published file or the nearest surviving parent of a removal before cl
 The project lock allows one view removal at a time. Before moving a view into private storage, flush a small record in
 `.ardent/.workspace-moves/`. This keeps the cost of each removal independent of the size of the heading plan. Record the
 view path, the private path and the identities of the file and both directories. Flush both directories after the move.
-The shared removal code verifies the captured file and flushes its marker. It then runs the caller's final checks while
-the original still has a name. Ordinary moves and retries supply each destination's saved revision. A heading rename
-also checks the access rules and extended metadata of a whole view. Workspace transfers supply their receiver checks.
-Only the removal code can delete the captured file. It checks the source path, the captured file's identity and, on
-Unix, changes through open files before deletion. On failure it can move the same file back without copying its bytes.
+
+Sync, heading renames and workspace transfers supply the destination revisions that allow removal. After verifying the
+captured file and flushing its marker, removal reads each destination through one open file. It checks the contents and,
+for whole views, compares access rules and extended metadata with the original. It records the file identity, size and
+change time from the handle that supplied the bytes. On Windows it uses the last write time. It releases each handle
+before reading the next destination.
+
+After all reads, removal reopens each destination by name and checks those observations. It also checks the source path
+and the captured file before deletion. On failure it restores the same file without copying its bytes. An editor that
+saves after the last check of a path can still race the deletion.
+
+During ordinary sync, match the move receipt against either copy before repairing duplicate IDs. If the other copy has
+the same ID and different contents, preserve both and report the conflict. If neither copy matches the receipt, its
+digest alone cannot identify the original entry. Keep the receipt while the two views share an ID. Leave unrelated views
+available for sync.
 
 Before replaying any plan, restore a captured view to its recorded parent without overwriting an occupied path. Verify
 the file and directory identities first. If the private copy and the original are both missing, require evidence that
