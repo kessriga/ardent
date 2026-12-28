@@ -1298,6 +1298,11 @@ before Ardent removes the original, sync keeps both files and names them. Compar
 original's metadata, move the new copy outside the project and run `ardent sync` again. Ardent recreates the destination
 from the saved plan and the original file.
 
+If Ardent stops while removing a view, run `ardent sync`. Sync checks the saved original in `.ardent/.workspace-moves/`
+before it resumes the rename. If another file now occupies the original path, sync keeps both files and reports the
+saved copy's location. Move the newer file aside, run sync again and compare your changes with the recovered view. Keep
+the private directory intact until recovery finishes.
+
 The recovery record can hold up to 64 MiB, including the contents of every file the rename replaces after saving the
 source. If the record exceeds that limit, Ardent stops before changing the source. A rejected rename leaves nothing for
 sync to finish.

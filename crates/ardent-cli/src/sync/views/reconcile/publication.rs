@@ -94,9 +94,7 @@ impl WholeMove<'_> {
         Ok(staged)
     }
 
-    fn verify_copy(&self, dir: &Path, root: &Path, path: &Path) -> io::Result<()> {
-        let original = Access::for_revision(root, path, self.before)
-            .map_err(|error| at_path(self.source, error))?;
+    fn verify_copy(&self, dir: &Path, original: Access) -> io::Result<()> {
         let published = Access::for_revision(dir, self.destination, &self.after.hash)
             .map_err(|error| at_path(self.destination, error))?;
         if original != published {
@@ -278,8 +276,10 @@ impl Publication {
                     after: change.after.as_ref().ok_or_else(|| conflict(path))?,
                 };
                 if change.finished(original.as_deref()) {
-                    if current(dir, source)?.is_some() {
-                        movement.verify_copy(dir, dir, source)?;
+                    match Access::for_revision(dir, source, movement.before) {
+                        Ok(original) => movement.verify_copy(dir, original)?,
+                        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                        Err(err) => return Err(at_path(source, err)),
                     }
                 } else if original.is_none() {
                     movement
@@ -420,8 +420,8 @@ impl Change {
                     .publish_new(dir, path)
                     .map_err(|error| at_path(path, error));
             }
-            return files::remove_checked(dir, path, |root, captured| {
-                movement.verify_copy(dir, root, captured)
+            return files::remove_checked(dir, path, movement.before, |root, captured| {
+                movement.verify_copy(dir, Access::for_revision(root, captured, movement.before)?)
             })
             .map_err(|error| at_path(path, error));
         }

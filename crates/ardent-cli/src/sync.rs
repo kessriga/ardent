@@ -282,7 +282,8 @@ fn run_with_lock(
         Run::Edit(edit) => edit.active,
         _ => &|| true,
     };
-    actions::recover_workspace(project, &project_lock, active)
+    views::removal::recover(&ardent_dir)
+        .and_then(|()| actions::recover_workspace(project, &project_lock, active))
         .and_then(|()| recover_interrupted_edits(root))
         .map_err(|source| SyncError::Io {
             path: ardent_dir.clone(),

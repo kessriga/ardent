@@ -42,6 +42,7 @@ pub(super) use edit::commit;
 pub(crate) use edit::save_edit;
 pub(crate) use edit::save_edit_with_result;
 mod files;
+pub(super) use files::removal;
 pub(crate) mod reference_choices;
 mod tags;
 pub(super) mod transfer;

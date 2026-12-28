@@ -462,6 +462,50 @@ pub(super) fn open_project_file(root: &Path, relative: &Path) -> io::Result<File
 }
 
 impl Directory {
+    pub(in crate::sync) fn remove_empty_stage(
+        root: &Path,
+        directory: &Path,
+        identity: FileIdentity,
+    ) {
+        let (Some(parent), Some(name)) = (directory.parent(), directory.file_name()) else {
+            return;
+        };
+        let Ok(container) = Directory::open(root, parent) else {
+            return;
+        };
+        let Ok(path) = container.pinned_path() else {
+            return;
+        };
+        if container
+            .open_entry(name)
+            .and_then(|f| FileIdentity::read(&f))
+            .ok()
+            != Some(identity)
+        {
+            return;
+        }
+        // Never follow a substituted ancestor or recursively remove an unexpected entry.
+        let _removed = std::fs::remove_dir(path.join(name));
+        #[cfg(windows)]
+        if _removed.is_ok() {
+            let outer_id = container.file_id();
+            drop(container);
+            if let (Ok(id), Some(name), Ok(base)) = (
+                outer_id,
+                parent.file_name(),
+                Directory::open(root, parent.parent().unwrap_or(parent)),
+            ) && base
+                .open_entry(name)
+                .and_then(|f| FileIdentity::read(&f))
+                .ok()
+                == Some(id)
+                && let Ok(base) = base.pinned_path()
+            {
+                let _ = std::fs::remove_dir(base.join(name));
+            }
+        }
+    }
+
     /// Pin a regular single-link file or a directory without following a symlink.
     pub(in crate::sync) fn open_entry(&self, name: &OsStr) -> io::Result<File> {
         #[cfg(unix)]

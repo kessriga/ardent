@@ -118,6 +118,7 @@ impl<'a> Relocation<'a> {
 }
 
 pub(in crate::sync) fn require_settled(root: &Path) -> io::Result<()> {
+    files::removal::require_settled(&root.join(ARDENT_DIR))?;
     match fs::symlink_metadata(root.join(ARDENT_DIR).join(RECORD)) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(err) => Err(err),
@@ -549,6 +550,7 @@ fn read_receipt(text: &str) -> io::Result<Pending> {
 
 pub(in crate::sync) fn recover(root: &Path) -> io::Result<()> {
     let dir = root.join(ARDENT_DIR);
+    files::removal::recover(&dir)?;
     let bytes = match read_regular(&dir, Path::new(RECORD)) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
         result => result?,

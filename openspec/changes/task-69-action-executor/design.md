@@ -242,6 +242,17 @@ originals. Check both revisions and compare the metadata on the captured origina
 the original. Restore it on a mismatch. On replay, check existing copies before making more changes. Flush the parent of
 an already published file or the nearest surviving parent of a removal before clearing the receipt.
 
+The project lock allows one view removal at a time. Before moving a view into private storage, flush a small record in
+`.ardent/.workspace-moves/`. This keeps the cost of each removal independent of the size of the heading plan. Record the
+view path, the private path and the identities of the file and both directories. Flush both directories after the move.
+Mark the captured file as verified before unlinking it. On Unix, check for saves through an open file during
+verification and read the open file again after unlinking it.
+
+Before replaying any plan, restore a captured view to its recorded parent without overwriting an occupied path. Verify
+the file and directory identities first. If the private copy and the original are both missing, require evidence that
+verification finished. Flush the restored or completed removal before clearing its record. Replay then applies the usual
+revision and metadata checks, including any edits made while the view was in private storage.
+
 ## Risks / Trade-offs
 
 - **An incoming reference appears after the initial search.** Recheck the relevant matches under lock. A cached backlink

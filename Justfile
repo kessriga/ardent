@@ -40,7 +40,7 @@ check-fast: fmt-check test-computed
     cargo test --locked -p ardent-cli --bin ardent -- --skip ::live_rust_ \
         execution::tests:: view_verification_hashes publication_holds_the_project_lock picker::tests:: plugin::dependencies:: \
         sync::definition_edit::child_default::tests:: sync::definition_edit::declaration::tests::edits_typed_defaults \
-        sync::views::creation_store:: sync::views::files::tests:: sync::views::tags::tests:: \
+        sync::views::creation_store:: sync::views::files:: sync::views::tags::tests:: \
         sync::views::rename::tests::rename sync::views::rename::tests::project_rename sync::views::rename::tests::local_rename \
         sync::views::rename::tests::deletion_removes_only_the_declaring_tags_qualified_uses \
         sync::views::edit::tests::provider_defaults sync::views::edit::tests::a_pending_move first_stored_edit_is_rejected \

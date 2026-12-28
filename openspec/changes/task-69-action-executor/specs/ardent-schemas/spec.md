@@ -34,3 +34,22 @@ destinations and any intermediate text and hash. Ardent SHALL continue to read e
 
 - **WHEN** a schema 1 receipt without a `heading` mapping identifies the affected files by revision
 - **THEN** sync uses its recorded path changes and hashes to finish the interrupted reorder
+
+### Requirement: Record a view removal before moving the original
+
+Before capturing a view for removal, Ardent SHALL flush a private schema 1 record at
+`.ardent/.workspace-moves/view-removal.yaml`. The record SHALL bind the original and private paths to the identities of
+the file and both directories with a checksum. Ardent SHALL mark verification in the private directory before unlinking
+the original. It SHALL retain the record until it has flushed the removal or restoration.
+
+#### Scenario: The original is missing
+
+- **WHEN** neither path contains the original and Ardent has no verification marker
+- **THEN** sync reports the incomplete removal and keeps the record
+- **WHEN** the verified removal completed before an interruption
+- **THEN** sync flushes the affected directories and clears the record
+
+#### Scenario: The recorded location changed
+
+- **WHEN** the record fails its checksum or a directory or captured file has a different identity
+- **THEN** sync leaves the files and record in place and reports the conflict

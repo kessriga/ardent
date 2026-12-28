@@ -49,6 +49,8 @@
       replayed removals, name failed files and reuse the checked YAML. Test each recovery boundary.
 - [x] 3.7 Bound the open files for whole-view moves and check metadata before removing the original. Test replay through
       a failed directory flush and make the receipt truncation test independent of path separators.
+- [x] 3.8 Record each view removal before capture. Recover the original before replay, protect late saves, and test
+      interruptions, conflicting paths and cleanup.
 
 ## 4. Verify the integrated change
 

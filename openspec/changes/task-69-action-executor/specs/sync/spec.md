@@ -139,6 +139,20 @@ external edits and never publish a rejected rename.
 - **WHEN** either file's permissions or extended metadata change after the copy and the files differ
 - **THEN** Ardent names both files, preserves both copies and keeps the receipt for retry
 
+#### Scenario: An interruption leaves the original in private storage
+
+- **GIVEN** Ardent has copied a view and moved the original into private storage
+- **WHEN** sync resumes after an interruption, even if the cache was cleared
+- **THEN** it restores the original before checking the pending changes
+- **AND** if either copy changed, it keeps both copies and the pending plan
+
+#### Scenario: Another editor saves while Ardent removes a view
+
+- **WHEN** an editor saves through the open original during verification
+- **THEN** Ardent preserves the edit and reports a conflict
+- **WHEN** a new file occupies the original path when Ardent tries to restore the saved copy
+- **THEN** Ardent leaves both files intact, reports the saved location and keeps the removal record for retry
+
 #### Scenario: A rename moves more whole views than Ardent can open at once
 
 - **WHEN** the system can open enough files for a single move and a rename moves hundreds of whole views

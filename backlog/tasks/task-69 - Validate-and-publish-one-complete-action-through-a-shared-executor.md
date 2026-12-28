@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-18 01:15'
-updated_date: '2026-12-28 09:04'
+updated_date: '2026-12-28 10:08'
 labels: []
 dependencies:
   - TASK-68
@@ -158,6 +158,10 @@ repeat the real CLI interruptions.
 Keep only the paths and revisions for whole-view moves between checks. Compare the captured original with the published
 copy before deleting it. Test replay after a failed directory flush, make the receipt truncation test portable and
 repeat the CLI cases for metadata and open-file limits.
+
+Make view removal recoverable at the capture boundary. Persist the original path, file and directory identities and
+private location before moving it. Restore interrupted captures before checking publication, keep conflicts recoverable,
+and check writes through already-open files. Exercise crash boundaries, retries, concurrent edits and bounded file use.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -407,4 +411,15 @@ additional CLI cases and 21 strict OpenSpec checks passed. On macOS, the CLI mov
 256-file limit. After interruption it recovered 64 moves under a 64-file limit. Two retries preserved edits to
 permissions and extended attributes, including a replacement with identical bytes. Recovery succeeded after resolving
 each conflict. Windows was not run locally. The full just check remains with the maintainer.
+
+Before moving a view out of its original directory, the shared removal code now flushes a checksummed record of the file
+and both directory identities in private move storage. Sync restores captured views before replay and refuses to
+overwrite a newer file. A verification marker distinguishes a finished removal from an unverified disappearance. Unix
+checks also protect saves through an already-open file during verification.
+
+The timed just check-fast passed in 560.02 seconds, including five new recovery tests, 44 heading tests, eight
+publication tests and 180 sync tests. All 21 strict OpenSpec checks and 47 additional CLI cases passed. On macOS, five
+process-kill cases recovered after cache removal. Seven concurrent saves through an open file survived. Repeated sync
+preserved the changed permissions in the original reproduction. The CLI moved 257 views under a 256-file limit and
+recovered 64 moves under a 64-file limit. Windows was not run locally. The full just check remains with the maintainer.
 <!-- SECTION:NOTES:END -->

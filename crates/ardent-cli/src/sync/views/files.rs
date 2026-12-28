@@ -134,36 +134,10 @@ pub(super) fn visit(
     Ok(unreadable)
 }
 
-fn take_view(
-    root: &Path,
-    path: &Path,
-    verify: impl FnOnce(&Path, &Path) -> io::Result<()>,
-) -> io::Result<()> {
-    let missing = || io::Error::other("missing view name");
-    let name = path.file_name().ok_or_else(missing)?;
-    let parent = Directory::open(root, path.parent().ok_or_else(missing)?)?;
-    let file = parent.open_entry(name)?;
-    let stage = Stage::new(root)?;
-    let private = Directory::open(stage.path(), Path::new(""))?;
-    parent.move_noreplace(name, &private, name, &file)?;
-    let captured = stage.path().join(name);
-    if let Err(error) = verify(stage.path(), Path::new(name)) {
-        if let Err(restore) = private.move_noreplace(name, &parent, name, &file) {
-            stage.keep();
-            return Err(io::Error::other(layout::RecoveryRequired(format!(
-                "{error}. Could not restore the saved view from {}. {restore}",
-                captured.display()
-            ))));
-        }
-        return Err(error);
-    }
-    drop(private);
-    drop(file);
-    stage.close()
-}
+pub(in crate::sync) mod removal;
 
 fn remove_view(root: &Path, path: &Path, expected: &str) -> io::Result<()> {
-    remove_checked(root, path, |dir, name| {
+    remove_checked(root, path, expected, |dir, name| {
         if structure::content_hash(&read_regular(dir, name)?) != expected {
             return Err(io::Error::other(format!(
                 "{} changed during sync",
@@ -177,10 +151,11 @@ fn remove_view(root: &Path, path: &Path, expected: &str) -> io::Result<()> {
 pub(super) fn remove_checked(
     root: &Path,
     path: &Path,
+    expected: &str,
     verify: impl FnOnce(&Path, &Path) -> io::Result<()>,
 ) -> io::Result<()> {
     let parents = view_parents(root, path)?;
-    take_view(root, path, verify)?;
+    removal::take(root, path, expected, verify)?;
     clean_parents(root, path, parents)
 }
 
