@@ -136,6 +136,13 @@ external edits and never publish a rejected rename.
 
 - **WHEN** a rename moves all entries from a single view to a new view with no other contributors
 - **THEN** the destination retains the original file's access and extended metadata, including after recovery
+- **WHEN** either file's permissions or extended metadata change after the copy and the files differ
+- **THEN** Ardent names both files, preserves both copies and keeps the receipt for retry
+
+#### Scenario: A rename moves more whole views than Ardent can open at once
+
+- **WHEN** the system can open enough files for a single move and a rename moves hundreds of whole views
+- **THEN** Ardent stages one copy at a time during both the rename and recovery
 
 #### Scenario: A directory flush failed after a move
 

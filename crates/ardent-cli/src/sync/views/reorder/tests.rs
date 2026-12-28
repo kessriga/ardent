@@ -4,10 +4,14 @@ use std::io;
 use std::path::Path;
 
 use ardent_core::view::{DeletedSubtree, FieldValue, Status};
-use ardent_core::{config, layout::ARDENT_DIR, structure, yaml};
+use ardent_core::{
+    config,
+    layout::{self, ARDENT_DIR},
+    structure, yaml,
+};
 use ardent_format::MAX_SOURCE_BYTES;
 
-use super::{RECORD, Receipt, Target, files, parse, recover, require_settled, stage};
+use super::{Heading, RECORD, Receipt, Target, files, parse, recover, require_settled, stage};
 
 const SOURCE: &str = "notes.md";
 const VIEW: &str = "views/notes.md/deadlines.yaml";
@@ -309,6 +313,47 @@ fn failed_directory_flush_after_identical_swap_keeps_the_committed_receipt() -> 
     assert!(metadata.join(RECORD).is_file());
     recover(root)?;
     assert_swapped(root)
+}
+
+#[test]
+fn replay_keeps_the_heading_receipt_until_the_surviving_parent_is_flushed() -> io::Result<()> {
+    const DESTINATION: &str = "views/other.md/deadlines.yaml";
+    let dir = interrupted(NEW, Interruption::AfterPublication)?;
+    let root = dir.path();
+    let metadata = root.join(ARDENT_DIR);
+    let record = metadata.join(RECORD);
+    let mut receipt: Receipt =
+        yaml::read(&fs::read_to_string(&record)?, 1).map_err(io::Error::other)?;
+    let text = fs::read_to_string(metadata.join(VIEW))?;
+    let hash = structure::content_hash(text.as_bytes());
+    receipt.views.clear();
+    receipt.config = None;
+    receipt.fixed_string_fields = None;
+    receipt.heading = Some(Heading::Previous(serde_json::from_value(
+        serde_json::json!({
+            (VIEW): {"before": hash, "after": null, "destinations": [DESTINATION]},
+            (DESTINATION): {"before": null, "after": {"hash": hash, "text": text}, "donor": VIEW}
+        }),
+    )?));
+    let saved = yaml::to_string(&receipt)?;
+    fs::write(&record, &saved)?;
+    fs::rename(metadata.join(VIEW), metadata.join(DESTINATION))?;
+    fs::remove_dir(metadata.join("views/notes.md"))?;
+    let error = receipt
+        .finish_with(root, |parent| {
+            if parent.join("other.md/links.yaml").exists() {
+                return Err(io::Error::other("flush failed"));
+            }
+            layout::sync_dir(parent)
+        })
+        .expect_err("failed flush must block completion");
+    assert!(error.to_string().contains("flush failed"), "{error}");
+    assert_eq!(fs::read_to_string(&record)?, saved);
+    recover(root)?;
+    assert!(!record.exists());
+    assert!(!metadata.join(VIEW).exists());
+    assert_eq!(fs::read_to_string(metadata.join(DESTINATION))?, text);
+    Ok(())
 }
 
 #[test]

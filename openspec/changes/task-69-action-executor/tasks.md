@@ -47,6 +47,8 @@
   and support earlier receipts.
 - [x] 3.6 Protect the complete heading plan and preserve metadata on whole-view moves. Discard abandoned renames, flush
       replayed removals, name failed files and reuse the checked YAML. Test each recovery boundary.
+- [x] 3.7 Bound the open files for whole-view moves and check metadata before removing the original. Test replay through
+      a failed directory flush and make the receipt truncation test independent of path separators.
 
 ## 4. Verify the integrated change
 

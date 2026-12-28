@@ -21,7 +21,7 @@ mod windows_metadata;
 use super::source;
 use crate::{staging::Stage, update};
 pub(super) use ardent_core::layout::RecoveryRequired;
-pub(super) use replacement::Replacement;
+pub(super) use replacement::{Access, Replacement};
 
 pub(super) struct Insertion {
     pub bytes: Vec<u8>,

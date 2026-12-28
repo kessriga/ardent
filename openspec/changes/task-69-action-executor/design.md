@@ -236,9 +236,11 @@ conflicts before resuming and name the file on failure. Accept only the original
 contents. Preserve external edits and the receipt on conflict. An expired window cannot undo an action that started.
 Report a later sync failure as a committed edit with a refresh error.
 
-When a whole view moves to a new file, stage its checked text with the original metadata. Flush arrivals before removing
-the originals. On replay, flush the parent of an already published file or the nearest surviving parent of a removal
-before clearing the receipt.
+When a whole view moves to a new file, check and release one staged copy at a time. Keep only the paths and revisions
+between checks. Stage each destination with the original metadata as it is written. Flush arrivals before removing the
+originals. Check both revisions and compare the metadata on the captured original and its destination before deleting
+the original. Restore it on a mismatch. On replay, check existing copies before making more changes. Flush the parent of
+an already published file or the nearest surviving parent of a removal before clearing the receipt.
 
 ## Risks / Trade-offs
 

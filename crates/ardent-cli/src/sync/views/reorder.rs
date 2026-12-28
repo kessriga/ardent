@@ -440,11 +440,11 @@ impl Receipt {
     fn finish_with(
         &self,
         root: &Path,
-        sync_record_directory: impl FnOnce(&Path) -> io::Result<()>,
+        sync_directory: impl Fn(&Path) -> io::Result<()>,
     ) -> io::Result<()> {
         let dir = root.join(ARDENT_DIR);
         if self.source.before == self.source.after {
-            sync_record_directory(&dir)?;
+            sync_directory(&dir)?;
         }
         let (identity, digest) = self.current_source(root)?;
         if !self.is_published_source(identity, &digest) {
@@ -455,7 +455,7 @@ impl Receipt {
         }
         if let Some(heading) = &self.heading {
             self.check_record(&dir)?;
-            heading.plan().publish(&dir, |_| Ok(()))?;
+            heading.plan().publish(&dir, &sync_directory, |_| Ok(()))?;
         }
         for (path, rev) in self.files() {
             let bytes = read_regular(&dir, path)

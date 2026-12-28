@@ -134,7 +134,11 @@ pub(super) fn visit(
     Ok(unreadable)
 }
 
-fn take_view(root: &Path, path: &Path, expected: &str) -> io::Result<()> {
+fn take_view(
+    root: &Path,
+    path: &Path,
+    verify: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
     let missing = || io::Error::other("missing view name");
     let name = path.file_name().ok_or_else(missing)?;
     let parent = Directory::open(root, path.parent().ok_or_else(missing)?)?;
@@ -143,17 +147,7 @@ fn take_view(root: &Path, path: &Path, expected: &str) -> io::Result<()> {
     let private = Directory::open(stage.path(), Path::new(""))?;
     parent.move_noreplace(name, &private, name, &file)?;
     let captured = stage.path().join(name);
-    let checked = read_regular(stage.path(), Path::new(name)).and_then(|bytes| {
-        if structure::content_hash(&bytes) == expected {
-            Ok(())
-        } else {
-            Err(io::Error::other(format!(
-                "{} changed during sync",
-                path.display()
-            )))
-        }
-    });
-    if let Err(error) = checked {
+    if let Err(error) = verify(stage.path(), Path::new(name)) {
         if let Err(restore) = private.move_noreplace(name, &parent, name, &file) {
             stage.keep();
             return Err(io::Error::other(layout::RecoveryRequired(format!(
@@ -169,8 +163,24 @@ fn take_view(root: &Path, path: &Path, expected: &str) -> io::Result<()> {
 }
 
 fn remove_view(root: &Path, path: &Path, expected: &str) -> io::Result<()> {
+    remove_checked(root, path, |dir, name| {
+        if structure::content_hash(&read_regular(dir, name)?) != expected {
+            return Err(io::Error::other(format!(
+                "{} changed during sync",
+                path.display()
+            )));
+        }
+        Ok(())
+    })
+}
+
+pub(super) fn remove_checked(
+    root: &Path,
+    path: &Path,
+    verify: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
     let parents = view_parents(root, path)?;
-    take_view(root, path, expected)?;
+    take_view(root, path, verify)?;
     clean_parents(root, path, parents)
 }
 

@@ -7,6 +7,7 @@ use std::io::{self, Read, Seek};
 use std::path::{Path, PathBuf};
 
 use ardent_core::layout::{self, RecoveryRequired};
+use ardent_core::structure;
 use ardent_format::MAX_SOURCE_BYTES;
 
 use super::{Directory, FileIdentity, Stage, Target, source, stale};
@@ -15,7 +16,7 @@ use crate::sync::actions::{AuthorizedEdit, TagRevisions};
 const CANDIDATE: &str = "candidate";
 
 #[derive(PartialEq, Eq)]
-pub(super) struct Access {
+pub(in crate::sync) struct Access {
     #[cfg(unix)]
     unix: (u32, u32, u32, u64),
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
@@ -25,6 +26,20 @@ pub(super) struct Access {
 }
 
 impl Access {
+    /// Compare metadata only for the revision read from this same open file.
+    pub(in crate::sync) fn for_revision(
+        root: &Path,
+        path: &Path,
+        digest: &str,
+    ) -> io::Result<Self> {
+        let file = super::open_project_file(root, path)?;
+        let bytes = source::read(&file, file.metadata()?.len(), MAX_SOURCE_BYTES)?;
+        if structure::content_hash(&bytes) != digest {
+            return Err(stale());
+        }
+        Self::read(&root.join(path), &file)
+    }
+
     pub(super) fn read(_path: &Path, file: &File) -> io::Result<Self> {
         let metadata = file.metadata()?;
         #[cfg(unix)]

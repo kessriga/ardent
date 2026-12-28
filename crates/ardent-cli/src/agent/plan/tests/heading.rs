@@ -660,9 +660,11 @@ fn sync_finishes_a_committed_rename_once_after_expiry_and_preserves_a_new_confli
         assert_eq!(committed, b"# Design\n## Child\n");
         if conflict {
             let record = fs::read_to_string(&pending)?;
-            let (prefix, _) = record
-                .rsplit_once("views/other.md/links.yaml:")
+            let last = record
+                .lines()
+                .rfind(|line| line.contains("links.yaml") && line.ends_with(':'))
                 .expect("last replacement");
+            let (prefix, _) = record.rsplit_once(last).expect("replacement line");
             fs::write(&pending, prefix)?;
             let message = match sync::run(root) {
                 Err(error) => error.to_string(),

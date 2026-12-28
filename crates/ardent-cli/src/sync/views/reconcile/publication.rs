@@ -10,7 +10,7 @@ use super::files::{at_path, conflict, valid_view_path};
 use super::{CheckedView, Files, Plan, files, parse_view};
 use crate::sync::actions::TagRevisions;
 use crate::sync::settings;
-use crate::sync::source_insertion::{Directory, Replacement, Target};
+use crate::sync::source_insertion::{Access, Directory, Replacement, Target};
 use crate::sync::views::read_regular;
 
 #[derive(Clone, Default, Deserialize, PartialEq, Serialize)]
@@ -70,6 +70,44 @@ fn sync_parent(
         }
     }
     Err(conflict(path))
+}
+
+struct WholeMove<'a> {
+    source: &'a Path,
+    destination: &'a Path,
+    before: &'a str,
+    after: &'a Contents,
+}
+
+impl WholeMove<'_> {
+    fn stage(&self, dir: &Path) -> io::Result<Replacement> {
+        let bytes = read_regular(dir, self.source)?;
+        if structure::content_hash(&bytes) != self.before {
+            return Err(conflict(self.source));
+        }
+        let target = Target::open(dir, self.source, &bytes)?;
+        let staged = target.stage_in(
+            self.after.text.as_bytes(),
+            &layout::create_dir(dir, "cache/tmp")?,
+        )?;
+        target.verify(&bytes)?;
+        Ok(staged)
+    }
+
+    fn verify_copy(&self, dir: &Path, root: &Path, path: &Path) -> io::Result<()> {
+        let original = Access::for_revision(root, path, self.before)
+            .map_err(|error| at_path(self.source, error))?;
+        let published = Access::for_revision(dir, self.destination, &self.after.hash)
+            .map_err(|error| at_path(self.destination, error))?;
+        if original != published {
+            return Err(io::Error::other(format!(
+                "File metadata differs between {} and {}. Both views are preserved.",
+                self.source.display(),
+                self.destination.display()
+            )));
+        }
+        Ok(())
+    }
 }
 
 impl Publication {
@@ -218,56 +256,39 @@ impl Publication {
         Ok(())
     }
 
-    pub(in crate::sync::views) fn preflight(
-        &self,
-        dir: &Path,
-    ) -> io::Result<BTreeMap<&Path, Replacement>> {
+    pub(in crate::sync::views) fn preflight(&self, dir: &Path) -> io::Result<()> {
+        self.check_changes(dir).map(drop)
+    }
+
+    fn check_changes(&self, dir: &Path) -> io::Result<BTreeMap<&Path, WholeMove<'_>>> {
         let mut moves = BTreeMap::new();
         let receiving = self.incoming_counts();
         for (path, change) in &self.0 {
             let original = current(dir, path)?;
-            if change.finished(original.as_deref()) {
-                continue;
-            }
-            let stored = change.stored(path, original.as_deref())?;
-            if change.after.is_none()
-                && change.destinations.is_empty()
-                && let Some(bytes) = &original
-                && !parse_view(path, bytes)
-                    .map_err(|error| at_path(path, error))?
-                    .entries
-                    .is_empty()
-            {
-                return Err(conflict(path));
-            }
-            let candidate = change.after.as_ref().map_or(&[][..], |v| v.text.as_bytes());
-            stored
-                .preflight_from(
-                    dir,
-                    path,
-                    change.donor.as_deref().unwrap_or(path),
-                    original.as_deref(),
-                    candidate,
-                )
-                .map_err(|error| at_path(path, error))?;
             if let Some(source) = &change.donor
                 && receiving.get(path.as_path()) == Some(&1)
                 && let Some(sender) = self.0.get(source)
                 && sender.after.is_none()
                 && sender.destinations.len() == 1
             {
-                let bytes = current(dir, source)?.ok_or_else(|| conflict(source))?;
-                sender.stored(source, Some(&bytes))?;
-                let target =
-                    Target::open(dir, source, &bytes).map_err(|error| at_path(source, error))?;
-                let staged = target
-                    .stage_in(candidate, &layout::create_dir(dir, "cache/tmp")?)
-                    .map_err(|error| at_path(source, error))?;
-                target
-                    .verify(&bytes)
-                    .map_err(|error| at_path(source, error))?;
-                moves.insert(path.as_path(), staged);
+                let movement = WholeMove {
+                    source,
+                    destination: path,
+                    before: sender.before.as_deref().ok_or_else(|| conflict(source))?,
+                    after: change.after.as_ref().ok_or_else(|| conflict(path))?,
+                };
+                if change.finished(original.as_deref()) {
+                    if current(dir, source)?.is_some() {
+                        movement.verify_copy(dir, dir, source)?;
+                    }
+                } else if original.is_none() {
+                    movement
+                        .stage(dir)
+                        .map_err(|error| at_path(source, error))?;
+                }
+                moves.insert(source.as_path(), movement);
             }
+            change.preflight(dir, path, original.as_deref())?;
         }
         Ok(moves)
     }
@@ -275,18 +296,16 @@ impl Publication {
     pub(in crate::sync::views) fn publish(
         &self,
         dir: &Path,
+        sync: &impl Fn(&Path) -> io::Result<()>,
         mut after_write: impl FnMut(&Path) -> io::Result<()>,
     ) -> io::Result<()> {
-        let mut moves = self.preflight(dir)?;
+        let moves = self.check_changes(dir)?;
         for (path, change) in &self.0 {
-            if let Some(staged) = moves.remove(path.as_path()) {
-                staged
-                    .publish_new(dir, path)
-                    .map_err(|error| at_path(path, error))?;
-            } else if change.destinations.is_empty() {
-                change.write(dir, path, change.after.as_ref(), || Ok(()))?;
+            if change.destinations.is_empty() {
+                let movement = change.donor.as_deref().and_then(|source| moves.get(source));
+                change.write(dir, path, change.after.as_ref(), movement, sync, || Ok(()))?;
             } else if let Some(merged) = &change.merged {
-                change.write(dir, path, Some(merged), || Ok(()))?;
+                change.write(dir, path, Some(merged), None, sync, || Ok(()))?;
             } else {
                 continue;
             }
@@ -296,17 +315,25 @@ impl Publication {
             if change.destinations.is_empty() {
                 continue;
             }
-            change.write(dir, path, change.after.as_ref(), || {
-                for dest in &change.destinations {
-                    let bytes = current(dir, dest)?;
-                    let target = self.0.get(dest).ok_or_else(|| conflict(dest))?;
-                    if !target.finished(bytes.as_deref()) && !target.has_arrivals(bytes.as_deref())
-                    {
-                        return Err(conflict(dest));
+            change.write(
+                dir,
+                path,
+                change.after.as_ref(),
+                moves.get(path.as_path()),
+                sync,
+                || {
+                    for dest in &change.destinations {
+                        let bytes = current(dir, dest)?;
+                        let target = self.0.get(dest).ok_or_else(|| conflict(dest))?;
+                        if !target.finished(bytes.as_deref())
+                            && !target.has_arrivals(bytes.as_deref())
+                        {
+                            return Err(conflict(dest));
+                        }
                     }
-                }
-                Ok(())
-            })?;
+                    Ok(())
+                },
+            )?;
             after_write(path)?;
         }
         for (path, change) in &self.0 {
@@ -340,20 +367,64 @@ impl Change {
         })
     }
 
+    fn preflight(&self, dir: &Path, path: &Path, original: Option<&[u8]>) -> io::Result<()> {
+        if self.finished(original) {
+            return Ok(());
+        }
+        let stored = self.stored(path, original)?;
+        if self.after.is_none()
+            && self.destinations.is_empty()
+            && let Some(bytes) = original
+            && !parse_view(path, bytes)
+                .map_err(|error| at_path(path, error))?
+                .entries
+                .is_empty()
+        {
+            return Err(conflict(path));
+        }
+        let candidate = self.after.as_ref().map_or(&[][..], |v| v.text.as_bytes());
+        stored
+            .preflight_from(
+                dir,
+                path,
+                self.donor.as_deref().unwrap_or(path),
+                original,
+                candidate,
+            )
+            .map_err(|error| at_path(path, error))?;
+        Ok(())
+    }
+
     fn write(
         &self,
         dir: &Path,
         path: &Path,
         contents: Option<&Contents>,
+        movement: Option<&WholeMove<'_>>,
+        sync: &impl Fn(&Path) -> io::Result<()>,
         check: impl FnOnce() -> io::Result<()>,
     ) -> io::Result<()> {
         let bytes = current(dir, path)?;
         let bytes = bytes.as_deref();
         let text = contents.map(|v| v.text.as_str());
         if self.finished(bytes) || text.map(str::as_bytes) == bytes {
-            return sync_parent(dir, path, layout::sync_dir).map_err(|error| at_path(path, error));
+            return sync_parent(dir, path, sync).map_err(|error| at_path(path, error));
         }
         let mut stored = self.stored(path, bytes)?;
+        if let Some(movement) = movement {
+            check()?;
+            if path == movement.destination {
+                return movement
+                    .stage(dir)
+                    .map_err(|error| at_path(movement.source, error))?
+                    .publish_new(dir, path)
+                    .map_err(|error| at_path(path, error));
+            }
+            return files::remove_checked(dir, path, |root, captured| {
+                movement.verify_copy(dir, root, captured)
+            })
+            .map_err(|error| at_path(path, error));
+        }
         if self.merged.is_some() && self.after.as_ref() == contents && !self.has_arrivals(bytes) {
             return Err(conflict(path));
         }
@@ -449,7 +520,7 @@ mod tests {
             publication: plan.clone(),
         })?;
         let mut writes = 0;
-        plan.publish(temp.path(), |_| {
+        plan.publish(temp.path(), &layout::sync_dir, |_| {
             writes += 1;
             Ok(())
         })?;
@@ -468,7 +539,7 @@ mod tests {
             plan.originals(dir)?;
             if stop > 0 {
                 let mut count = 0;
-                let result = plan.publish(dir, |_| {
+                let result = plan.publish(dir, &layout::sync_dir, |_| {
                     count += 1;
                     if count == stop {
                         return Err(io::Error::other("interrupted"));
@@ -482,7 +553,7 @@ mod tests {
                 .publication;
             for _ in 0..2 {
                 replay.validate(dir)?;
-                replay.publish(dir, |_| Ok(()))?;
+                replay.publish(dir, &layout::sync_dir, |_| Ok(()))?;
                 assert_eq!(snapshot(dir), expected, "interrupted after write {stop}");
             }
         }
@@ -505,7 +576,7 @@ mod tests {
             result => result?,
         }
         drop(file);
-        plan.publish(dir, |path| {
+        plan.publish(dir, &layout::sync_dir, |path| {
             if path == Path::new(D) {
                 return Err(io::Error::other("interrupted"));
             }
@@ -513,7 +584,19 @@ mod tests {
         })
         .expect_err("interrupted before removing the source");
         assert!(dir.join(C).exists());
-        plan.publish(dir, |_| Ok(()))?;
+        let file = fs::File::open(dir.join(C))?;
+        posix::fsetxattr(&file, name, b"edited", XattrFlags::empty())?;
+        let error = plan
+            .publish(dir, &layout::sync_dir, |_| Ok(()))
+            .expect_err("changed original metadata");
+        assert!(
+            error.to_string().contains(C) && error.to_string().contains(D),
+            "{error}"
+        );
+        assert!(dir.join(C).exists() && dir.join(D).exists());
+        posix::fsetxattr(&file, name, b"reviewed", XattrFlags::empty())?;
+        drop(file);
+        plan.publish(dir, &layout::sync_dir, |_| Ok(()))?;
         let mut bytes = [0; 32];
         let len = posix::fgetxattr(fs::File::open(dir.join(D))?, name, &mut bytes[..])?;
         assert_eq!(&bytes[..len], b"reviewed");
@@ -522,19 +605,44 @@ mod tests {
     }
 
     #[test]
-    fn interrupted_removal_flushes_the_surviving_parent() -> io::Result<()> {
+    fn preflight_releases_staging_directories_before_publication() -> io::Result<()> {
         let project = tempfile::tempdir()?;
         let dir = project.path();
         let plan = prepare(dir)?;
-        plan.publish(dir, |_| Ok(()))?;
-        assert!(!dir.join("views/c.md").exists());
-        let error = sync_parent(dir, Path::new(C), |parent| {
-            assert!(parent.join("d.md/notes.yaml").exists());
-            Err(io::Error::other("flush failed"))
+        plan.publish(dir, &layout::sync_dir, |_| {
+            assert_eq!(fs::read_dir(dir.join("cache/tmp"))?.count(), 0);
+            Ok(())
         })
-        .expect_err("failed flush must block completion");
-        assert_eq!(error.to_string(), "flush failed");
-        plan.publish(dir, |_| Ok(()))
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_permission_change_after_publication_restores_the_original() -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let project = tempfile::tempdir()?;
+        let dir = project.path();
+        let plan = prepare(dir)?;
+        let original = fs::read(dir.join(C))?;
+        fs::set_permissions(dir.join(C), fs::Permissions::from_mode(0o600))?;
+        let error = plan
+            .publish(dir, &layout::sync_dir, |path| {
+                if path == Path::new(D) {
+                    fs::set_permissions(dir.join(D), fs::Permissions::from_mode(0o644))?;
+                }
+                Ok(())
+            })
+            .expect_err("metadata changed between staging and removal");
+        assert!(error.to_string().contains("metadata differs"), "{error}");
+        assert_eq!(fs::read(dir.join(C))?, original);
+        assert_eq!(
+            fs::metadata(dir.join(D))?.permissions().mode() & 0o777,
+            0o644
+        );
+        fs::set_permissions(dir.join(D), fs::Permissions::from_mode(0o600))?;
+        plan.publish(dir, &layout::sync_dir, |_| Ok(()))?;
+        assert!(!dir.join(C).exists());
+        Ok(())
     }
 
     #[test]
@@ -558,7 +666,10 @@ mod tests {
         let plan = prepare(dir)?;
         fs::rename(dir.join(C), dir.join("saved"))?;
         fs::create_dir(dir.join(C))?;
-        for result in [plan.originals(dir), plan.publish(dir, |_| Ok(()))] {
+        for result in [
+            plan.originals(dir),
+            plan.publish(dir, &layout::sync_dir, |_| Ok(())),
+        ] {
             let error = result.expect_err("the view is a directory");
             assert!(error.to_string().contains(C), "{error}");
         }
@@ -588,7 +699,7 @@ mod tests {
         let dir = project.path();
         let plan = prepare(dir)?;
         let before = fs::read(dir.join(C))?;
-        let result = plan.publish(dir, |path| {
+        let result = plan.publish(dir, &layout::sync_dir, |path| {
             if path == Path::new(D) {
                 fs::write(dir.join(D), "external")?;
             }
@@ -600,7 +711,7 @@ mod tests {
                 .to_string()
                 .contains(D)
         );
-        assert!(plan.publish(dir, |_| Ok(())).is_err());
+        assert!(plan.publish(dir, &layout::sync_dir, |_| Ok(())).is_err());
         assert_eq!(fs::read(dir.join(C))?, before);
         assert_eq!(fs::read(dir.join(D))?, b"external");
         Ok(())

@@ -1293,6 +1293,11 @@ another editor changed a pending file, sync names the file and keeps both the ed
 rename stopped before replacing the source, sync discards the plan and keeps later view edits. Finish recovery before
 switching to an older Ardent version.
 
+When a whole view moves to a new file, Ardent copies its permissions and extended metadata. If the metadata differs
+before Ardent removes the original, sync keeps both files and names them. Compare the files before retrying. To keep the
+original's metadata, move the new copy outside the project and run `ardent sync` again. Ardent recreates the destination
+from the saved plan and the original file.
+
 The recovery record can hold up to 64 MiB, including the contents of every file the rename replaces after saving the
 source. If the record exceeds that limit, Ardent stops before changing the source. A rejected rename leaves nothing for
 sync to finish.

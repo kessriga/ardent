@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-18 01:15'
-updated_date: '2026-12-28 08:41'
+updated_date: '2026-12-28 09:04'
 labels: []
 dependencies:
   - TASK-68
@@ -154,6 +154,10 @@ retain old receipts, and compare interrupted publication at every write boundary
 Address the six recovery review findings. Preserve whole-view metadata, verify complete receipts, discard unpublished
 heading intent, flush removals on replay, identify failing paths and reuse the checked YAML. Test each boundary and
 repeat the real CLI interruptions.
+
+Keep only the paths and revisions for whole-view moves between checks. Compare the captured original with the published
+copy before deleting it. Test replay after a failed directory flush, make the receipt truncation test portable and
+repeat the CLI cases for metadata and open-file limits.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -393,4 +397,14 @@ Real CLI interruptions on macOS verified the original edit, complete-plan checks
 for a directory and an unreadable file, and extended attributes on new destinations. Separate probes verified the 64 MiB
 limit, declaration targets, six entry IDs, their order and the backlink summary. The full just check remains with the
 maintainer.
+
+Whole-view moves now release each staged copy during preflight. Before deleting the captured original, the writer checks
+both revisions and compares their metadata. A conflict preserves the files and recovery record. Tests exercise a failed
+directory flush through heading replay and find the truncated replacement by filename across path separators.
+
+The timed just check-fast passed in 566.94 seconds, including 44 heading, eight publication and 180 sync tests. All 47
+additional CLI cases and 21 strict OpenSpec checks passed. On macOS, the CLI moved 237, 238 and 257 whole views under a
+256-file limit. After interruption it recovered 64 moves under a 64-file limit. Two retries preserved edits to
+permissions and extended attributes, including a replacement with identical bytes. Recovery succeeded after resolving
+each conflict. Windows was not run locally. The full just check remains with the maintainer.
 <!-- SECTION:NOTES:END -->
