@@ -55,6 +55,8 @@
       test concurrent saves, missing destinations, verification failures and retries.
 - [x] 3.10 Pass destination revisions to removal. Recheck each file after reading all destinations. Keep edited copies
       under their original ID until the reader resolves the conflict. Test both save methods and repeated recovery.
+- [x] 3.11 Recheck the observations for source replacement, deletion and receipt cleanup. Test a fallback rename,
+      recovery without a write, changes to absent views and ambiguous conflicts in both receipt orders.
 
 ## 4. Verify the integrated change
 

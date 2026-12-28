@@ -6,9 +6,9 @@ use crate::tracked::TrackedFile;
 mod isolation;
 
 type TestResult = Result<(), Box<dyn Error>>;
-const SOURCE: &str = "views/notes.md/markdown-task.yaml";
-const DESTINATION: &str = "views/plan.md/markdown-task.yaml";
-const ENTRY: &str =
+pub(super) const SOURCE: &str = "views/notes.md/markdown-task.yaml";
+pub(super) const DESTINATION: &str = "views/plan.md/markdown-task.yaml";
+pub(super) const ENTRY: &str =
     include_str!("../../../../../../examples/.ardent/views/notes.md/markdown-task.yaml");
 
 fn scan(root: &Path) -> io::Result<Files> {
@@ -136,7 +136,7 @@ fn replacing_or_editing_a_destination_after_reading_it_keeps_the_pending_move() 
     layout::write_atomic(root, SOURCE, ENTRY.as_bytes())?;
     let mut files = scan(root)?;
     let entry = files[Path::new(SOURCE)].view.entries[0].clone();
-    removal::after_read(|root| {
+    destination::after_read(|root| {
         assert!(!root.join(SOURCE).exists());
         fs::copy(root.join(DESTINATION), root.join("arrival"))?;
         layout::write_atomic(root, DESTINATION, b"schema: 1\nentries: []\n")
@@ -160,7 +160,7 @@ fn replacing_or_editing_a_destination_after_reading_it_keeps_the_pending_move() 
     );
 
     fs::copy(root.join("arrival"), root.join(DESTINATION))?;
-    removal::after_read(|root| fs::write(root.join(DESTINATION), b"schema: 1\nentries: []\n"));
+    destination::after_read(|root| fs::write(root.join(DESTINATION), b"schema: 1\nentries: []\n"));
     let mut errors = Vec::new();
     let blocked = recover(root, &mut errors, |_| false)?;
     assert!(blocked.contains(Path::new(SOURCE)) && blocked.contains(Path::new(DESTINATION)));
@@ -178,16 +178,127 @@ fn replacing_or_editing_a_destination_after_reading_it_keeps_the_pending_move() 
 }
 
 #[test]
+fn partial_move_checks_the_destination_under_the_source_lock() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let mut source = parse(ENTRY.as_bytes())?;
+    let incoming = source.entries[0].clone();
+    source.entries[0].id = Some("9n2m9qx7td".into());
+    source.entries.push(incoming.clone());
+    let text = yaml::to_string(&source)?;
+    layout::write_atomic(root, SOURCE, text.as_bytes())?;
+    let mut files = scan(root)?;
+    let source_path = root.join(SOURCE);
+    let destination = root.join(DESTINATION);
+    destination::after_read(move |_| {
+        let other = fs::File::open(&source_path)?;
+        assert!(matches!(
+            other.try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
+        fs::write(destination, "schema: 1\nentries: []\n")
+    });
+    let result = move_entries(
+        root,
+        &mut files,
+        Path::new(SOURCE),
+        Path::new(DESTINATION),
+        &[&incoming],
+    );
+    assert!(result.is_err());
+    assert_eq!(fs::read_to_string(root.join(SOURCE))?, text);
+    assert!(
+        parse(&fs::read(root.join(DESTINATION))?)?
+            .entries
+            .is_empty()
+    );
+    let journal = receipt(root)?;
+    layout::write_atomic(root, DESTINATION, ENTRY.as_bytes())?;
+    recover_clean(root)?;
+    assert!(!journal.exists());
+    assert_eq!(
+        scan(root)?[Path::new(SOURCE)].view.entries,
+        source.entries[..1]
+    );
+    Ok(())
+}
+
+#[test]
+fn completing_a_move_rechecks_the_published_pair_before_clearing_its_receipt() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    layout::write_atomic(root, SOURCE, ENTRY.as_bytes())?;
+    let mut files = scan(root)?;
+    let entry = files[Path::new(SOURCE)].view.entries[0].clone();
+    let source = root.join(SOURCE);
+    moves::before_clear(move || {
+        fs::create_dir_all(source.parent().expect("view directory"))?;
+        fs::write(source, ENTRY.replace("2026-12-01", "2027-01-01"))
+    });
+    let result = move_entries(
+        root,
+        &mut files,
+        Path::new(SOURCE),
+        Path::new(DESTINATION),
+        &[&entry],
+    );
+    assert!(result.is_err());
+    let journal = receipt(root)?;
+    assert_eq!(
+        parse(&fs::read(root.join(DESTINATION))?)?,
+        parse(ENTRY.as_bytes())?
+    );
+    assert!(fs::read_to_string(root.join(SOURCE))?.contains("2027-01-01"));
+    assert!(!recover(root, &mut Vec::new(), |_| false)?.is_empty());
+    assert!(journal.exists());
+    Ok(())
+}
+
+#[test]
+fn receipt_cleanup_rechecks_both_views_even_when_no_write_is_needed() -> TestResult {
+    for changed in [SOURCE, DESTINATION] {
+        for missing in [true, false] {
+            let dir = tempfile::tempdir()?;
+            let root = dir.path();
+            interrupt_move(root)?;
+            let journal = receipt(root)?;
+            let file = root.join(changed);
+            if missing {
+                fs::remove_file(&file)?;
+            } else {
+                fs::write(&file, "schema: 1\nentries: []\n")?;
+            }
+            let edited = ENTRY.replace("2026-12-01", "2027-01-01");
+            let save = edited.clone();
+            moves::before_clear(move || fs::write(file, save));
+            let mut errors = Vec::new();
+            let blocked = recover(root, &mut errors, |_| false)?;
+            assert!(
+                blocked.contains(Path::new(SOURCE)) && blocked.contains(Path::new(DESTINATION))
+            );
+            assert!(!errors.is_empty() && journal.exists());
+            assert_eq!(fs::read_to_string(root.join(changed))?, edited);
+            fs::write(root.join(changed), ENTRY)?;
+            recover_clean(root)?;
+            assert!(!journal.exists());
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn recovery_preserves_the_source_if_the_destination_changes_after_discovery() -> TestResult {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
     interrupt_move(root)?;
-    let mut files = scan(root)?;
     let before = fs::read(root.join(SOURCE))?;
     let edited = ENTRY.replace("2026-12-01", "2027-01-01");
-    fs::write(root.join(DESTINATION), &edited)?;
-    let movement: Move = yaml::read(&fs::read_to_string(receipt(root)?)?, 1)?;
-    assert!(finish(root, &mut files, &movement).is_err());
+    let save = edited.clone();
+    removal::after_marker(move |root| fs::write(root.join(DESTINATION), save));
+    let mut errors = Vec::new();
+    let blocked = recover(root, &mut errors, |_| false)?;
+    assert!(!errors.is_empty() && blocked.contains(Path::new(SOURCE)));
+    assert!(receipt(root)?.is_file());
     assert_eq!(fs::read(root.join(SOURCE))?, before);
     assert_eq!(fs::read_to_string(root.join(DESTINATION))?, edited);
     Ok(())

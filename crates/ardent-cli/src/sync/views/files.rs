@@ -249,7 +249,7 @@ impl Stored {
         path: &Path,
         view: ViewFile,
         limit: usize,
-        before_write: impl FnOnce() -> io::Result<()>,
+        before_write: impl Fn() -> io::Result<()>,
     ) -> io::Result<()> {
         if view.entries.is_empty() {
             return Err(conflict(path));
@@ -358,7 +358,7 @@ impl Stored {
         view: ViewFile,
         source: &Path,
         text: &str,
-        before_write: impl FnOnce() -> io::Result<()>,
+        before_write: impl Fn() -> io::Result<()>,
     ) -> io::Result<()> {
         if let Some(expected) = &self.digest {
             let bytes = read_regular(root, path)?;
@@ -428,7 +428,7 @@ pub(super) fn serialize(view: &ViewFile, limit: usize) -> io::Result<String> {
 mod moves;
 pub(super) use moves::{Batch, pending_endpoints, recover};
 #[cfg(test)]
-use moves::{Move, finish, move_entries, move_whole_view};
+use moves::{move_entries, move_whole_view};
 
 #[cfg(test)]
 mod tests;

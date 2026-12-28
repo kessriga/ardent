@@ -68,9 +68,9 @@ pub(in crate::sync) struct Replacement {
     pub(super) stage: Stage,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Publication {
-    Project,
+#[derive(Clone, Copy)]
+enum Publication<'a> {
+    Project(&'a dyn Fn() -> io::Result<()>),
     SingleFile,
 }
 
@@ -106,7 +106,7 @@ impl<'a> ValidatedChange<'a> {
 
     fn publish(
         self,
-        publication: Publication,
+        publication: Publication<'_>,
         capture: impl FnOnce(&Replacement) -> io::Result<&'static str>,
     ) -> io::Result<Stage> {
         let Self {
@@ -117,9 +117,17 @@ impl<'a> ValidatedChange<'a> {
             digest,
         } = self;
         let file = target.revision.identity.as_file();
+        // An exchange and its fallback each need a fresh check. Authorization is consumed once.
+        if let Publication::Project(check) = publication {
+            check()?;
+            target.recheck_source()?;
+        }
         let displaced = match capture(&replacement) {
             Ok(displaced) => displaced,
-            Err(error) if publication == Publication::Project && exchange_unavailable(&error) => {
+            Err(error) if exchange_unavailable(&error) => {
+                let Publication::Project(check) = publication else {
+                    return Err(replacement.capture_error(target, "original", error));
+                };
                 // A failed Windows replacement may already have merged metadata into the candidate.
                 if !matches_file(
                     &replacement.stage.path().join(CANDIDATE),
@@ -131,6 +139,8 @@ impl<'a> ValidatedChange<'a> {
                     return Err(stale());
                 }
                 target.verify_against(original, Some(file))?;
+                check()?;
+                target.recheck_source()?;
                 replacement.rename_candidate(target)?;
                 return Ok(replacement.stage);
             }
@@ -207,8 +217,9 @@ impl Replacement {
         candidate.to_owned()
     }
 
+    #[cfg(test)]
     pub(in crate::sync) fn publish(self, target: &Target<'_>, original: &[u8]) -> io::Result<()> {
-        self.publish_project(target, original, || Ok(()))
+        self.publish_project(target, original, || Ok(()), &|| Ok(()))
     }
 
     pub(in crate::sync) fn publish_project_checked<'a>(
@@ -219,24 +230,30 @@ impl Replacement {
     ) -> io::Result<Option<TagRevisions>> {
         let staged = self.digest;
         let mut published = None;
-        self.publish_project(target, original, || {
-            published = authorize()?.consume(staged)?;
-            Ok(())
-        })?;
+        self.publish_project(
+            target,
+            original,
+            || {
+                published = authorize()?.consume(staged)?;
+                Ok(())
+            },
+            &|| Ok(()),
+        )?;
         Ok(published)
     }
 
-    fn publish_project(
+    pub(super) fn publish_project(
         self,
         target: &Target<'_>,
         original: &[u8],
-        before_write: impl FnOnce() -> io::Result<()>,
+        authorize: impl FnOnce() -> io::Result<()>,
+        check: &dyn Fn() -> io::Result<()>,
     ) -> io::Result<()> {
         self.publish_using(
             target,
             original,
-            Publication::Project,
-            before_write,
+            Publication::Project(check),
+            authorize,
             |staged| staged.capture(target, CANDIDATE, "original"),
         )
         .map(drop)
@@ -272,7 +289,7 @@ impl Replacement {
         self,
         target: &Target<'_>,
         original: &[u8],
-        publication: Publication,
+        publication: Publication<'_>,
         before_write: impl FnOnce() -> io::Result<()>,
         capture: impl FnOnce(&Self) -> io::Result<&'static str>,
     ) -> io::Result<Stage> {
@@ -591,8 +608,11 @@ mod tests {
         fs::write(&path, "original")?;
         for (mode, error) in [
             (Publication::SingleFile, io::ErrorKind::Unsupported),
-            (Publication::Project, io::ErrorKind::PermissionDenied),
-            (Publication::Project, io::ErrorKind::Unsupported),
+            (
+                Publication::Project(&|| Ok(())),
+                io::ErrorKind::PermissionDenied,
+            ),
+            (Publication::Project(&|| Ok(())), io::ErrorKind::Unsupported),
         ] {
             let target = Target::open(root.path(), name, b"original")?;
             let result = target.stage(b"changed")?.publish_using(
@@ -602,13 +622,94 @@ mod tests {
                 || Ok(()),
                 |_| Err(error.into()),
             );
-            if mode == Publication::Project && error == io::ErrorKind::Unsupported {
+            if matches!(mode, Publication::Project(_)) && error == io::ErrorKind::Unsupported {
                 result?;
                 assert_eq!(fs::read_to_string(&path)?, "changed");
             } else {
                 assert_eq!(result.map(drop).expect_err("cannot publish").kind(), error);
                 assert_eq!(fs::read_to_string(&path)?, "original");
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn project_fallback_rechecks_the_destination_without_repeating_authorization() -> io::Result<()>
+    {
+        let root = tempfile::tempdir()?;
+        let name = Path::new("source.yaml");
+        let path = root.path().join(name);
+        let destination = root.path().join("destination.yaml");
+        fs::write(&path, "original")?;
+        fs::write(&destination, "arrival")?;
+        let target = Target::open(root.path(), name, b"original")?;
+        let mut authorized = false;
+        let check = || {
+            if fs::read(&destination)? != b"arrival" {
+                return Err(io::Error::other("destination changed"));
+            }
+            Ok(())
+        };
+        let error = target
+            .stage(b"changed")?
+            .publish_using(
+                &target,
+                b"original",
+                Publication::Project(&check),
+                || {
+                    assert!(!authorized);
+                    authorized = true;
+                    Ok(())
+                },
+                |_| {
+                    fs::write(&destination, "edited")?;
+                    Err(io::ErrorKind::Unsupported.into())
+                },
+            )
+            .map(drop)
+            .expect_err("the editor saved before the fallback");
+        assert!(authorized);
+        assert!(error.to_string().contains("destination changed"), "{error}");
+        assert_eq!(fs::read(path)?, b"original");
+        assert_eq!(fs::read(destination)?, b"edited");
+        Ok(())
+    }
+
+    #[test]
+    fn project_rechecks_the_source_after_each_destination_read() -> io::Result<()> {
+        use std::cell::Cell;
+
+        let root = tempfile::tempdir()?;
+        let name = Path::new("source.yaml");
+        let path = root.path().join(name);
+        let editor = root.path().join("editor-save");
+        for save_on in [1, 2] {
+            fs::write(&path, "original")?;
+            fs::write(&editor, "external")?;
+            let target = Target::open(root.path(), name, b"original")?;
+            let reads = Cell::new(0);
+            let error = target
+                .stage(b"changed")?
+                .publish_using(
+                    &target,
+                    b"original",
+                    Publication::Project(&|| {
+                        reads.set(reads.get() + 1);
+                        if reads.get() == save_on {
+                            fs::rename(&editor, &path)?;
+                        }
+                        Ok(())
+                    }),
+                    || Ok(()),
+                    |_| {
+                        assert_eq!(save_on, 2, "the first check should stop the exchange");
+                        Err(io::ErrorKind::Unsupported.into())
+                    },
+                )
+                .map(drop)
+                .expect_err("the editor saved while checking the destination");
+            assert!(error.to_string().contains("changed"), "{error}");
+            assert_eq!(fs::read(&path)?, b"external");
         }
         Ok(())
     }
@@ -623,7 +724,7 @@ mod tests {
         let result = target.stage(b"changed")?.publish_using(
             &target,
             b"original",
-            Publication::Project,
+            Publication::Project(&|| Ok(())),
             || Ok(()),
             |staged| {
                 fs::write(staged.stage.path().join(CANDIDATE), b"altered")?;
@@ -655,7 +756,7 @@ mod tests {
             .publish_using(
                 &target,
                 b"original",
-                Publication::Project,
+                Publication::Project(&|| Ok(())),
                 || Ok(()),
                 |_| {
                     fs::rename(editor, &path)?;

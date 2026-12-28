@@ -10,10 +10,10 @@ use ardent_format::MAX_SOURCE_BYTES;
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
-use super::destination::{Destination, Observations, Stamp};
+use super::destination::{Destination, Observations};
 use super::{Directory, Stage, changed, read_regular, valid_view_path};
 use crate::sync::source;
-use crate::sync::source_insertion::FileIdentity;
+use crate::sync::source_insertion::{FileIdentity, FileStamp};
 
 const RECORD: &str = "view-removal.yaml";
 const ORIGINAL: &str = "original";
@@ -27,7 +27,6 @@ type RemovalHook = Box<dyn FnOnce(&Path) -> io::Result<()>>;
 #[cfg(test)]
 thread_local! {
     static AFTER_MARKER: std::cell::Cell<Option<RemovalHook>> = const { std::cell::Cell::new(None) };
-    static AFTER_READ: std::cell::Cell<Option<RemovalHook>> = const { std::cell::Cell::new(None) };
 }
 
 #[cfg(test)]
@@ -36,9 +35,7 @@ pub(in crate::sync::views) fn after_marker(hook: impl FnOnce(&Path) -> io::Resul
 }
 
 #[cfg(test)]
-pub(in crate::sync::views) fn after_read(hook: impl FnOnce(&Path) -> io::Result<()> + 'static) {
-    AFTER_READ.set(Some(Box::new(hook)));
-}
+use super::destination::after_read;
 
 fn record() -> PathBuf {
     Path::new(WORKSPACE_MOVES_DIR).join(RECORD)
@@ -176,11 +173,6 @@ impl Record {
         let (parent, private) = self.removal.pin(root)?;
         let original = private.pinned_path()?.join(ORIGINAL);
         let observed = Observations::read(root, destinations, Some((&original, file)))?;
-        #[cfg(test)]
-        if let Some(hook) = AFTER_READ.take() {
-            hook(root)?;
-        }
-        observed.recheck(root)?;
         let (_, name) = parts(&self.removal.source)?;
         match parent.open_entry(name) {
             Err(err) if err.kind() == io::ErrorKind::NotFound => {}
@@ -189,20 +181,21 @@ impl Record {
         }
         self.removal
             .require_original(&private.open_entry(OsStr::new(ORIGINAL))?)?;
-        if before != Stamp::read(file)? {
+        observed.recheck(root)?;
+        if before != FileStamp::read(file)? {
             return Err(changed(&self.removal.source));
         }
         fs::remove_file(original)
     }
 
-    fn verify_capture(&self, root: &Path, file: &File, expected: &str) -> io::Result<Stamp> {
+    fn verify_capture(&self, root: &Path, file: &File, expected: &str) -> io::Result<FileStamp> {
         let (parent, private) = self.removal.pin(root)?;
         let dir = private.pinned_path()?;
         layout::sync_dir(&dir)?;
         layout::sync_dir(&parent.pinned_path()?)?;
         self.removal
             .require_original(&private.open_entry(OsStr::new(ORIGINAL))?)?;
-        let before = Stamp::read(file)?;
+        let before = FileStamp::read(file)?;
         let bytes = source::read(file, before.len, MAX_SOURCE_BYTES)?;
         if structure::content_hash(&bytes) != expected {
             return Err(changed(&self.removal.source));

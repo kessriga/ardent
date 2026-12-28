@@ -1,4 +1,4 @@
-//! Read each destination once, then check every name again after the last expensive read.
+//! Check the files that authorize a move, including absent endpoints, after the last expensive read.
 use std::fs::File;
 use std::io;
 use std::path::Path;
@@ -6,9 +6,9 @@ use std::path::Path;
 use ardent_core::structure;
 use ardent_format::MAX_SOURCE_BYTES;
 
-use super::{at_path, changed};
+use super::{Files, at_path, changed};
 use crate::sync::source;
-use crate::sync::source_insertion::{self, Access, FileIdentity};
+use crate::sync::source_insertion::{self, Access, FileStamp};
 
 pub(in crate::sync::views) struct Destination<'a> {
     path: &'a Path,
@@ -47,9 +47,9 @@ impl<'a> Destination<'a> {
         }
     }
 
-    fn observe(&self, root: &Path, captured: Option<(&Path, &File)>) -> io::Result<Stamp> {
+    fn observe(&self, root: &Path, captured: Option<(&Path, &File)>) -> io::Result<FileStamp> {
         let file = source_insertion::open_project_file(root, self.path)?;
-        let stamp = Stamp::read(&file)?;
+        let stamp = FileStamp::read(&file)?;
         let bytes = source::read(&file, stamp.len, MAX_SOURCE_BYTES)?;
         let matches = match &self.expected {
             Expected::Digest(hash) => structure::content_hash(&bytes) == *hash,
@@ -73,33 +73,74 @@ impl<'a> Destination<'a> {
     }
 }
 
-#[derive(PartialEq, Eq)]
-pub(super) struct Stamp {
-    identity: FileIdentity,
-    pub(super) len: u64,
-    #[cfg(unix)]
-    changed: (i64, i64),
-    #[cfg(windows)]
-    modified: std::time::SystemTime,
+#[cfg(test)]
+type ReadHook = Box<dyn FnOnce(&Path) -> io::Result<()>>;
+
+#[cfg(test)]
+thread_local! {
+    static AFTER_READ: std::cell::Cell<Option<ReadHook>> = const { std::cell::Cell::new(None) };
 }
 
-impl Stamp {
-    pub(super) fn read(file: &File) -> io::Result<Self> {
-        #[cfg(unix)]
-        use std::os::unix::fs::MetadataExt;
-        let metadata = file.metadata()?;
-        Ok(Self {
-            identity: FileIdentity::read(file)?,
-            len: metadata.len(),
-            #[cfg(unix)]
-            changed: (metadata.ctime(), metadata.ctime_nsec()),
-            #[cfg(windows)]
-            modified: metadata.modified()?,
-        })
+#[cfg(test)]
+pub(super) fn after_read(hook: impl FnOnce(&Path) -> io::Result<()> + 'static) {
+    AFTER_READ.set(Some(Box::new(hook)));
+}
+
+pub(super) struct Observation<'a> {
+    path: &'a Path,
+    stamp: Option<FileStamp>,
+}
+
+fn open(root: &Path, path: &Path) -> io::Result<Option<File>> {
+    match source_insertion::open_project_file(root, path) {
+        Ok(file) => Ok(Some(file)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(at_path(path, error)),
     }
 }
 
-pub(super) struct Observations<'a>(Vec<(&'a Path, Stamp)>);
+impl<'a> Observation<'a> {
+    pub(super) fn read(root: &Path, path: &'a Path) -> io::Result<(Self, Option<Vec<u8>>)> {
+        let Some(file) = open(root, path)? else {
+            return Ok((Self { path, stamp: None }, None));
+        };
+        let stamp = FileStamp::read(&file)?;
+        let bytes = source::read(file, stamp.len, MAX_SOURCE_BYTES)?;
+        Ok((
+            Self {
+                path,
+                stamp: Some(stamp),
+            },
+            Some(bytes),
+        ))
+    }
+
+    pub(super) fn published(root: &Path, path: &'a Path, files: &Files) -> io::Result<Self> {
+        let expected = files
+            .get(path)
+            .ok_or_else(|| changed(path))?
+            .digest
+            .as_deref();
+        let (observation, bytes) = Self::read(root, path)?;
+        if bytes.as_deref().map(structure::content_hash).as_deref() != expected {
+            return Err(changed(path));
+        }
+        Ok(observation)
+    }
+
+    pub(super) fn recheck(&self, root: &Path) -> io::Result<()> {
+        let actual = open(root, self.path)?
+            .as_ref()
+            .map(FileStamp::read)
+            .transpose()?;
+        if actual != self.stamp {
+            return Err(changed(self.path));
+        }
+        Ok(())
+    }
+}
+
+pub(super) struct Observations<'a>(Vec<Observation<'a>>);
 
 impl<'a> Observations<'a> {
     pub(super) fn read(
@@ -112,19 +153,23 @@ impl<'a> Observations<'a> {
             let stamp = destination
                 .observe(root, captured)
                 .map_err(|e| at_path(destination.path, e))?;
-            observations.push((destination.path, stamp));
+            observations.push(Observation {
+                path: destination.path,
+                stamp: Some(stamp),
+            });
+        }
+        #[cfg(test)]
+        if (captured.is_some() || !destinations.is_empty())
+            && let Some(hook) = AFTER_READ.take()
+        {
+            hook(root)?;
         }
         Ok(Self(observations))
     }
 
     pub(super) fn recheck(self, root: &Path) -> io::Result<()> {
-        for (path, expected) in self.0 {
-            let actual = source_insertion::open_project_file(root, path)
-                .and_then(|file| Stamp::read(&file))
-                .map_err(|e| at_path(path, e))?;
-            if expected != actual {
-                return Err(changed(path));
-            }
+        for observation in self.0 {
+            observation.recheck(root)?;
         }
         Ok(())
     }

@@ -256,10 +256,20 @@ After all reads, removal reopens each destination by name and checks those obser
 and the captured file before deletion. On failure it restores the same file without copying its bytes. An editor that
 saves after the last check of a path can still race the deletion.
 
-During ordinary sync, match the move receipt against either copy before repairing duplicate IDs. If the other copy has
-the same ID and different contents, preserve both and report the conflict. If neither copy matches the receipt, its
-digest alone cannot identify the original entry. Keep the receipt while the two views share an ID. Leave unrelated views
-available for sync.
+Apply the same rule to a partial move. Lock the source, verify it and finish hashing it before reading the destinations.
+Recheck the destinations and the source by name after the last read. If the filesystem cannot exchange two files, verify
+the candidate and source again, then repeat these checks before the fallback rename. Consume action authorization only
+once.
+
+Before clearing a move receipt, check both paths again, including any expected absence. Recovery uses the file
+identities and revisions it read when deciding whether it needed to write. After a write, check the published revision
+at the changed path. A batch can share the final read of a view across receipts. Check the two paths again for each
+receipt.
+
+Match the move receipt against either copy before repairing duplicate IDs. If the other copy has the same ID and
+different contents, preserve both and report the conflict. If neither copy matches the receipt, its digest alone cannot
+identify the original entry. Name both views without guessing which shared ID belongs to this receipt. Keep the receipt
+while the views share an ID. Leave unrelated views available for sync.
 
 Before replaying any plan, restore a captured view to its recorded parent without overwriting an occupied path. Verify
 the file and directory identities first. If the private copy and the original are both missing, require evidence that

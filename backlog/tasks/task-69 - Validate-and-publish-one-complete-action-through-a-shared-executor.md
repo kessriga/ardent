@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-18 01:15'
-updated_date: '2026-12-28 10:57'
+updated_date: '2026-12-28 11:45'
 labels: []
 dependencies:
   - TASK-68
@@ -172,6 +172,11 @@ Give view removal the destination revisions for sync, heading renames and transf
 identity together, then recheck all names and change times before deletion. Keep a pending move when one copy of its
 entry changes. Test replacing and in-place saves, repeated recovery and manual resolution. Run timed just check-fast and
 the documentation checks.
+
+Apply one final check to every irreversible step of a view move. Check destinations inside the locked source replacement
+and before a fallback rename. Capture both endpoints, including absence, for recovery and recheck them before clearing a
+receipt. Report an ID only when the receipt identifies it. Test late saves, missing views and both receipt orders. Run
+the timed fast gate and repeat the three CLI reproductions.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -456,4 +461,22 @@ verification was paused preserved both versions. Three cases with edits to eithe
 three cold retries and two syncs after resolution. In a separate timed run one save overlapped deletion and sync
 succeeded. An editor can still overwrite a moved entry after the last check. Windows was not tested. The full just check
 remains with the maintainer.
+
+Source replacement, deletion and receipt cleanup now check the files that authorize each step after the last expensive
+read. The writer repeats both file checks before a fallback rename and consumes action authorization once. Sync and
+recovery check both paths, including absence, before clearing a move receipt. When neither copy matches the receipt,
+sync names both views without guessing an entry ID. The guide and sync spec record this rule. The receipt format is
+unchanged.
+
+The timed just check-fast passed in 574.16 seconds. After adding a source recheck after each destination read, it passed
+in 636.10 seconds. The sync and plugin suites took 71.11 and 26.53 seconds. Their last cases both repeated plugin
+installation and refresh checks. Left YAML installation at both scopes and the project refresh dependency graph case to
+just check. Both passed before the change. Comparing the test lists confirmed only those two exclusions. The full gate
+is unchanged.
+
+The final just check-fast passed in 557.60 seconds, including 44 heading, 32 view file, ten source replacement and 179
+sync cases. All 21 strict OpenSpec checks and 37 macOS CLI cases passed. These covered saves on both sides of partial
+moves, retries without a cache, ambiguous receipts, the 64 MiB limit and recovery after interrupted removals. Two late
+saves missed the pending receipt and were repeated earlier. The tests simulated an unsupported exchange. A save after
+the last check can still race publication. Windows was not tested. The full just check remains with the maintainer.
 <!-- SECTION:NOTES:END -->

@@ -168,6 +168,28 @@ external edits and never publish a rejected rename.
 - **THEN** sync rechecks each destination's file identity, size and change time before deleting the original
 - **AND** a mismatch preserves the original, the editor's version and the pending move
 
+#### Scenario: A move leaves entries in the source view
+
+- **WHEN** an editor changes the destination while sync verifies the locked source
+- **THEN** sync checks the destination after verifying the source and before replacing it
+- **AND** a mismatch preserves the source, the editor's version and the receipt
+- **WHEN** an editor saves the source while sync reads the destinations
+- **THEN** sync detects the changed source before replacement and preserves the edit and the receipt
+- **WHEN** the filesystem requires a fallback rename
+- **THEN** sync rechecks both sides before that rename without repeating action authorization
+
+#### Scenario: A view changes before sync clears the move receipt
+
+- **WHEN** sync or recovery is about to clear a move receipt, even if recovery needed no write
+- **THEN** it rechecks the source and destination against the revisions it used or published, including absence
+- **AND** a changed, missing or newly created view preserves the receipt and blocks duplicate ID repair in those views
+
+#### Scenario: Two entries move together and both copies of one entry change
+
+- **WHEN** neither copy matches the recorded entry and the views still share an entry ID
+- **THEN** sync reports the two views without assigning the conflict to an unverified ID
+- **AND** it can finish the unchanged move regardless of which receipt it reads first
+
 #### Scenario: A pending view entry has conflicting copies
 
 - **WHEN** the two views hold different versions of a moving entry with the same ID
