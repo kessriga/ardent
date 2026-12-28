@@ -1,11 +1,11 @@
 ---
 id: TASK-69
 title: Validate and publish one complete action through a shared executor
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-18 01:15'
-updated_date: '2026-12-28 11:45'
+updated_date: '2026-12-28 18:17'
 labels: []
 dependencies:
   - TASK-68
@@ -17,7 +17,7 @@ references:
   - >-
     backlog/decisions/decision-12 -
     Ardent-hosts-the-agent-and-applies-structural-source-actions.md
-  - openspec/changes/task-69-action-executor
+  - openspec/changes/archive/2026-12-28-task-69-action-executor
 documentation:
   - backlog/docs/doc-3 - Ardent-architecture-migration-plan.md
   - backlog/docs/doc-4 - Ardent-architecture-analysis.md
@@ -48,12 +48,12 @@ from another file to establish the contract for one atomic action. Other writers
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
+- [x] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
       when the AGENTS.md verification gate requires Cargo. For prose or planning changes only, the documentation checks
       passed.
 - [x] #2 Changed Markdown is formatted with rumdl
 - [x] #3 README and specs match the new behavior
-- [ ] #4 OpenSpec change archived in the same PR when the task has one
+- [x] #4 OpenSpec change archived in the same PR when the task has one
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -479,4 +479,25 @@ sync cases. All 21 strict OpenSpec checks and 37 macOS CLI cases passed. These c
 moves, retries without a cache, ambiguous receipts, the 64 MiB limit and recovery after interrupted removals. Two late
 saves missed the pending receipt and were repeated earlier. The tests simulated an unsupported exchange. A save after
 the last check can still race publication. Windows was not tested. The full just check remains with the maintainer.
+
+Clippy caught an indirect error assertion in the heading assignment test. Switched it to expect_err and kept the
+expected message and file checks. The timed just check-fast passed in 519.90 seconds. A sandboxed full run hit a macOS
+permission error in the example Rust rename. The full suite then passed outside the sandbox with the same three workers
+and unchanged tests. All 20 OpenSpec tasks are complete. The archive adds eight requirements and 95 scenarios across
+four specs.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Direct and reviewed Markdown heading renames now check one proposal for the source, stored values, assignments,
+declarations and references. The executor rechecks permissions, preconditions and observed inputs under lock before it
+authorizes one write. Direct property edits remain available for repairs. Sync can resume interrupted moves and preserve
+conflicting edits.
+
+On 2026-12-28 the maintainer delegated the full gate. After the last fix, `RUST_TEST_THREADS=3 just check` passed on
+macOS in 15 minutes 10 seconds. Formatting, Clippy, the workspace build, 2,020 workspace tests, 11 recipe tests and 48
+computed guest tests passed. The workspace listed 29 ignored tests. The separate guest suite passed all 270 tests,
+including the computed tests. All three packaging tests passed. Strict OpenSpec validation passed for 21 items before
+archive and 20 afterward.
+<!-- SECTION:FINAL_SUMMARY:END -->

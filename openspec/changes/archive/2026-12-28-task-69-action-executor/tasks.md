@@ -63,8 +63,8 @@
 - [x] 4.1 Time `just check-fast` after code or input changes and the last review fix. Verify the new crate and both
       callers ran. Keep the gate under ten minutes following AGENTS.md. Format changed Markdown with `just fmt-md`, read
       TASK-69 through Backlog and run `openspec validate --all --strict`.
-- [ ] 4.2 At finalization record the maintainer's passing `just check` after the last fix, or run it if delegated. Leave
-      the verification item open until that result is available.
+- [x] 4.2 Run the delegated full gate after the last fix. On 2026-12-28, `RUST_TEST_THREADS=3 just check` passed in
+      910.06 seconds on macOS.
 
 ## Workflow follow-up
 
