@@ -64,6 +64,12 @@ pub(in crate::sync) struct Plan {
     invalid_tags: HashSet<PathBuf>,
 }
 
+pub(super) struct CheckedView<'a> {
+    pub(super) view: &'a ViewFile,
+    pub(super) text: String,
+    merged: Option<String>,
+}
+
 type Slot = (PathBuf, usize);
 
 #[derive(Serialize)]
@@ -383,14 +389,28 @@ impl Plan {
         })
     }
 
-    pub(super) fn checked_results(&self, limit: usize) -> io::Result<BTreeMap<&Path, &ViewFile>> {
-        let mut final_views = BTreeMap::new();
+    pub(super) fn checked_results(
+        &self,
+        limit: usize,
+    ) -> io::Result<BTreeMap<&Path, CheckedView<'_>>> {
+        let mut final_views = BTreeMap::<&Path, CheckedView<'_>>::new();
+        let intermediate = self
+            .moves
+            .iter()
+            .flat_map(files::Batch::arrivals)
+            .filter_map(|(path, merged, _)| merged.map(|_| path))
+            .collect::<BTreeSet<_>>();
         for (path, view) in self.writes() {
             let text = files::serialize(view, limit)
                 .map_err(|error| io::Error::other(format!("{}: {error}", path.display())))?;
             parse_view(path, text.as_bytes())
                 .map_err(|error| io::Error::other(format!("{}: {error}", path.display())))?;
-            final_views.insert(path, view);
+            // A batch writes arrivals immediately before the final remainder for this path.
+            let merged = final_views
+                .remove(path)
+                .filter(|_| intermediate.contains(path))
+                .map(|previous| previous.text);
+            final_views.insert(path, CheckedView { view, text, merged });
         }
         Ok(final_views)
     }

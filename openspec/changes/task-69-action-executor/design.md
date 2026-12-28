@@ -225,14 +225,20 @@ alone cannot authorize an independent set of view changes. The existing private 
 
 Use the same publication plan for execution and recovery. Reconciliation supplies each original revision or absence, the
 exact replacement or removal, and the destinations that must receive entries before a source view loses them. For a view
-that both sends and receives entries, record its intermediate contents with all arrivals present. Check that the receipt
-fits the 64 MiB limit and that reading it back preserves the plan. Fail before source exchange if either check fails.
+that both sends and receives entries, record its intermediate contents with all arrivals present. Reuse the YAML that
+reconciliation checked. Include the source revisions, identities, paths and complete replacement map in one checksum so
+dropping a whole file from the end of the record invalidates it. Check that the receipt fits the 64 MiB limit and that
+reading it back preserves the plan. Fail before source exchange if either check fails.
 
-Before the first authored write, discard the attempt's pending intent on rejection. After the source lands, preserve the
-receipt until every target matches its final revision. Check all targets for conflicts before resuming, accept only the
-original, recorded intermediate or final contents, and skip completed writes. Preserve external edits and the receipt on
-conflict. An expired window cannot undo an action that started. Report a later sync failure as a committed edit with a
-refresh error.
+If the source still has its original identity and contents, discard the abandoned heading rename even if a view changed.
+After the source lands, preserve the receipt until every target matches its final revision. Check all targets for
+conflicts before resuming and name the file on failure. Accept only the original, recorded intermediate or final
+contents. Preserve external edits and the receipt on conflict. An expired window cannot undo an action that started.
+Report a later sync failure as a committed edit with a refresh error.
+
+When a whole view moves to a new file, stage its checked text with the original metadata. Flush arrivals before removing
+the originals. On replay, flush the parent of an already published file or the nearest surviving parent of a removal
+before clearing the receipt.
 
 ## Risks / Trade-offs
 

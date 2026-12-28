@@ -42,6 +42,6 @@ current and proposed values. Keep project storage in `ardent-cli` and show the s
 and hosted review. Existing approval digests for heading renames will need a fresh preview.
 
 Keep the existing action spelling, plugin interfaces and authored file formats. Extend the reorder receipt to store the
-exact configuration and view replacements for a heading rename. Keep reading earlier receipts. A new Markdown command,
-migration of other writers, changes to multi-step plan execution and a separate storage crate are out of scope. TASK-70
-covers the remaining writers and plan integration.
+exact configuration and view replacements for a heading rename and a checksum of the complete plan. Keep reading earlier
+receipts. A new Markdown command, migration of other writers, changes to multi-step plan execution and a separate
+storage crate are out of scope. TASK-70 covers the remaining writers and plan integration.

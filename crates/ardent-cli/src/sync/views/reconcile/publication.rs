@@ -3,16 +3,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use ardent_core::view::ViewFile;
 use ardent_core::{config, layout, structure};
-use ardent_format::MAX_SOURCE_BYTES;
 use serde::{Deserialize, Serialize};
 
-use super::files::{conflict, valid_view_path};
-use super::{Files, Plan, files, parse_view};
+use super::files::{at_path, conflict, valid_view_path};
+use super::{CheckedView, Files, Plan, files, parse_view};
 use crate::sync::actions::TagRevisions;
 use crate::sync::settings;
-use crate::sync::source_insertion::Target;
+use crate::sync::source_insertion::{Directory, Replacement, Target};
 use crate::sync::views::read_regular;
 
 #[derive(Clone, Default, Deserialize, PartialEq, Serialize)]
@@ -31,10 +29,6 @@ impl Contents {
             hash: structure::content_hash(text.as_bytes()),
             text,
         }
-    }
-
-    fn view(view: &ViewFile) -> io::Result<Self> {
-        files::serialize(view, MAX_SOURCE_BYTES).map(Self::new)
     }
 }
 
@@ -58,15 +52,31 @@ fn current(dir: &Path, path: &Path) -> io::Result<Option<Vec<u8>>> {
     match read_regular(dir, path) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
+        Err(error) => Err(at_path(path, error)),
     }
+}
+
+// A previous attempt may have removed the view and pruned its empty directories before flushing.
+fn sync_parent(
+    dir: &Path,
+    path: &Path,
+    sync: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    for parent in path.ancestors().skip(1) {
+        match Directory::open(dir, parent) {
+            Ok(directory) => return sync(&directory.pinned_path()?),
+            Err(error) if error.kind() == io::ErrorKind::NotFound && parent != Path::new("") => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(conflict(path))
 }
 
 impl Publication {
     pub(super) fn prepare(
         files: &Files,
         plan: &Plan,
-        results: BTreeMap<&Path, &ViewFile>,
+        results: BTreeMap<&Path, CheckedView<'_>>,
         config: Option<(&str, &str)>,
     ) -> io::Result<Self> {
         let mut writes = BTreeMap::new();
@@ -80,24 +90,22 @@ impl Publication {
                 },
             );
         }
-        for (path, view) in results {
+        for (path, checked) in results {
             writes.insert(
                 path.to_owned(),
                 Change {
                     before: files.get(path).and_then(|stored| stored.digest.clone()),
-                    after: (!view.entries.is_empty())
-                        .then(|| Contents::view(view))
-                        .transpose()?,
+                    after: (!checked.view.entries.is_empty()).then(|| Contents::new(checked.text)),
+                    merged: checked.merged.map(Contents::new),
                     ..Change::default()
                 },
             );
         }
-        for (path, merged, entries) in plan.moves.iter().flat_map(files::Batch::arrivals) {
+        for (path, _, entries) in plan.moves.iter().flat_map(files::Batch::arrivals) {
             let change = writes.get_mut(path).ok_or_else(|| conflict(path))?;
             if change.before.is_none() {
                 change.donor = entries.first().map(|(source, _)| source.clone());
             }
-            change.merged = merged.map(Contents::view).transpose()?;
             for (source, _) in entries {
                 writes
                     .get_mut(source)
@@ -128,13 +136,17 @@ impl Publication {
         }
     }
 
+    fn incoming_counts(&self) -> BTreeMap<&Path, usize> {
+        let mut counts = BTreeMap::new();
+        for path in self.0.values().flat_map(|change| &change.destinations) {
+            *counts.entry(path.as_path()).or_default() += 1;
+        }
+        counts
+    }
+
     pub(in crate::sync::views) fn validate(&self, dir: &Path) -> io::Result<()> {
         let pending = files::pending_endpoints(dir)?;
-        let receiving = self
-            .0
-            .values()
-            .flat_map(|change| &change.destinations)
-            .collect::<BTreeSet<_>>();
+        let receiving = self.incoming_counts();
         for (path, change) in &self.0 {
             let invalid = || {
                 io::Error::other(format!(
@@ -163,7 +175,7 @@ impl Publication {
                     &change.after.as_ref().ok_or_else(invalid)?.text,
                     settings::Read::Browse,
                 )
-                .map_err(io::Error::other)?;
+                .map_err(|error| at_path(path, io::Error::other(error)))?;
                 continue;
             }
             if !valid_view_path(path)
@@ -180,14 +192,15 @@ impl Publication {
                         || self.0.get(dest).is_none_or(|c| c.after.is_none())
                 })
                 || change.merged.is_some()
-                    != (receiving.contains(path) && !change.destinations.is_empty())
+                    != (receiving.contains_key(path.as_path()) && !change.destinations.is_empty())
                 || change.before.is_none()
                     && (change.after.is_none() || !change.destinations.is_empty())
             {
                 return Err(invalid());
             }
             for contents in change.after.iter().chain(&change.merged) {
-                if parse_view(path, contents.text.as_bytes())?
+                if parse_view(path, contents.text.as_bytes())
+                    .map_err(|error| at_path(path, error))?
                     .entries
                     .is_empty()
                 {
@@ -205,7 +218,12 @@ impl Publication {
         Ok(())
     }
 
-    pub(in crate::sync::views) fn preflight(&self, dir: &Path) -> io::Result<()> {
+    pub(in crate::sync::views) fn preflight(
+        &self,
+        dir: &Path,
+    ) -> io::Result<BTreeMap<&Path, Replacement>> {
+        let mut moves = BTreeMap::new();
+        let receiving = self.incoming_counts();
         for (path, change) in &self.0 {
             let original = current(dir, path)?;
             if change.finished(original.as_deref()) {
@@ -215,19 +233,43 @@ impl Publication {
             if change.after.is_none()
                 && change.destinations.is_empty()
                 && let Some(bytes) = &original
-                && !parse_view(path, bytes)?.entries.is_empty()
+                && !parse_view(path, bytes)
+                    .map_err(|error| at_path(path, error))?
+                    .entries
+                    .is_empty()
             {
                 return Err(conflict(path));
             }
-            stored.preflight_from(
-                dir,
-                path,
-                change.donor.as_deref().unwrap_or(path),
-                original.as_deref(),
-                change.after.as_ref().map_or(&[][..], |v| v.text.as_bytes()),
-            )?;
+            let candidate = change.after.as_ref().map_or(&[][..], |v| v.text.as_bytes());
+            stored
+                .preflight_from(
+                    dir,
+                    path,
+                    change.donor.as_deref().unwrap_or(path),
+                    original.as_deref(),
+                    candidate,
+                )
+                .map_err(|error| at_path(path, error))?;
+            if let Some(source) = &change.donor
+                && receiving.get(path.as_path()) == Some(&1)
+                && let Some(sender) = self.0.get(source)
+                && sender.after.is_none()
+                && sender.destinations.len() == 1
+            {
+                let bytes = current(dir, source)?.ok_or_else(|| conflict(source))?;
+                sender.stored(source, Some(&bytes))?;
+                let target =
+                    Target::open(dir, source, &bytes).map_err(|error| at_path(source, error))?;
+                let staged = target
+                    .stage_in(candidate, &layout::create_dir(dir, "cache/tmp")?)
+                    .map_err(|error| at_path(source, error))?;
+                target
+                    .verify(&bytes)
+                    .map_err(|error| at_path(source, error))?;
+                moves.insert(path.as_path(), staged);
+            }
         }
-        Ok(())
+        Ok(moves)
     }
 
     pub(in crate::sync::views) fn publish(
@@ -235,9 +277,13 @@ impl Publication {
         dir: &Path,
         mut after_write: impl FnMut(&Path) -> io::Result<()>,
     ) -> io::Result<()> {
-        self.preflight(dir)?;
+        let mut moves = self.preflight(dir)?;
         for (path, change) in &self.0 {
-            if change.destinations.is_empty() {
+            if let Some(staged) = moves.remove(path.as_path()) {
+                staged
+                    .publish_new(dir, path)
+                    .map_err(|error| at_path(path, error))?;
+            } else if change.destinations.is_empty() {
                 change.write(dir, path, change.after.as_ref(), || Ok(()))?;
             } else if let Some(merged) = &change.merged {
                 change.write(dir, path, Some(merged), || Ok(()))?;
@@ -266,11 +312,6 @@ impl Publication {
         for (path, change) in &self.0 {
             if !change.finished(current(dir, path)?.as_deref()) {
                 return Err(conflict(path));
-            }
-            if change.after.is_some()
-                && let Some(parent) = dir.join(path).parent()
-            {
-                layout::sync_dir(parent)?;
             }
         }
         Ok(())
@@ -310,7 +351,7 @@ impl Change {
         let bytes = bytes.as_deref();
         let text = contents.map(|v| v.text.as_str());
         if self.finished(bytes) || text.map(str::as_bytes) == bytes {
-            return Ok(());
+            return sync_parent(dir, path, layout::sync_dir).map_err(|error| at_path(path, error));
         }
         let mut stored = self.stored(path, bytes)?;
         if self.merged.is_some() && self.after.as_ref() == contents && !self.has_arrivals(bytes) {
@@ -319,20 +360,24 @@ impl Change {
         if path == Path::new(config::FILE_NAME) {
             let original = bytes.ok_or_else(|| conflict(path))?;
             let text = text.ok_or_else(|| conflict(path))?;
-            return Target::open(dir, path, original)?.replace(original, text.as_bytes());
+            return Target::open(dir, path, original)
+                .and_then(|target| target.replace(original, text.as_bytes()))
+                .map_err(|error| at_path(path, error));
         }
         let view = text
-            .map(|text| parse_view(path, text.as_bytes()))
+            .map(|text| parse_view(path, text.as_bytes()).map_err(|error| at_path(path, error)))
             .transpose()?
             .unwrap_or_default();
-        stored.publish(
-            dir,
-            path,
-            view,
-            self.donor.as_deref().unwrap_or(path),
-            text.unwrap_or_default(),
-            check,
-        )
+        stored
+            .publish(
+                dir,
+                path,
+                view,
+                self.donor.as_deref().unwrap_or(path),
+                text.unwrap_or_default(),
+                check,
+            )
+            .map_err(|error| at_path(path, error))
     }
 }
 
@@ -342,6 +387,7 @@ mod tests {
 
     use crate::sync::views::Candidate;
     use ardent_core::yaml;
+    use ardent_format::MAX_SOURCE_BYTES;
 
     use super::*;
 
@@ -440,6 +486,83 @@ mod tests {
                 assert_eq!(snapshot(dir), expected, "interrupted after write {stop}");
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn a_whole_view_keeps_its_extended_attributes_after_replay() -> io::Result<()> {
+        use rustix::fs::{self as posix, XattrFlags};
+        use rustix::io::Errno;
+
+        let project = tempfile::tempdir()?;
+        let dir = project.path();
+        let plan = prepare(dir)?;
+        let name = "user.ardent-label";
+        let file = fs::File::open(dir.join(C))?;
+        match posix::fsetxattr(&file, name, b"reviewed", XattrFlags::empty()) {
+            Err(Errno::NOTSUP) => return Ok(()),
+            result => result?,
+        }
+        drop(file);
+        plan.publish(dir, |path| {
+            if path == Path::new(D) {
+                return Err(io::Error::other("interrupted"));
+            }
+            Ok(())
+        })
+        .expect_err("interrupted before removing the source");
+        assert!(dir.join(C).exists());
+        plan.publish(dir, |_| Ok(()))?;
+        let mut bytes = [0; 32];
+        let len = posix::fgetxattr(fs::File::open(dir.join(D))?, name, &mut bytes[..])?;
+        assert_eq!(&bytes[..len], b"reviewed");
+        assert!(!dir.join(C).exists());
+        Ok(())
+    }
+
+    #[test]
+    fn interrupted_removal_flushes_the_surviving_parent() -> io::Result<()> {
+        let project = tempfile::tempdir()?;
+        let dir = project.path();
+        let plan = prepare(dir)?;
+        plan.publish(dir, |_| Ok(()))?;
+        assert!(!dir.join("views/c.md").exists());
+        let error = sync_parent(dir, Path::new(C), |parent| {
+            assert!(parent.join("d.md/notes.yaml").exists());
+            Err(io::Error::other("flush failed"))
+        })
+        .expect_err("failed flush must block completion");
+        assert_eq!(error.to_string(), "flush failed");
+        plan.publish(dir, |_| Ok(()))
+    }
+
+    #[test]
+    fn file_context_keeps_the_recovery_error() {
+        let error = io::Error::other(layout::RecoveryRequired("restore failed".into()));
+        let error = at_path(Path::new(C), error);
+        assert!(
+            error
+                .get_ref()
+                .is_some_and(|cause| cause.is::<layout::RecoveryRequired>())
+        );
+        assert!(error.to_string().contains(C));
+        let denied = at_path(Path::new(C), io::ErrorKind::PermissionDenied.into());
+        assert_eq!(denied.kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn a_non_regular_input_names_the_affected_view() -> io::Result<()> {
+        let project = tempfile::tempdir()?;
+        let dir = project.path();
+        let plan = prepare(dir)?;
+        fs::rename(dir.join(C), dir.join("saved"))?;
+        fs::create_dir(dir.join(C))?;
+        for result in [plan.originals(dir), plan.publish(dir, |_| Ok(()))] {
+            let error = result.expect_err("the view is a directory");
+            assert!(error.to_string().contains(C), "{error}");
+        }
+        assert!(!dir.join(D).exists());
         Ok(())
     }
 

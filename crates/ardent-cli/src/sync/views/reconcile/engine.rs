@@ -41,6 +41,7 @@ pub(in crate::sync::views) struct Heading<'a> {
     pub config: &'a str,
     pub original_config: &'a str,
     pub before: &'a BTreeMap<PathBuf, ViewFile>,
+    pub rewrites: &'a BTreeMap<PathBuf, String>,
     pub scope: &'a HeadingScope,
     pub metadata: Option<&'a EntryMetadata>,
 }

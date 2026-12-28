@@ -1,5 +1,5 @@
 //! A rename changes entries, reads summaries and replaces complete files.
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -10,7 +10,8 @@ use serde::Serialize;
 
 use super::super::{Candidates, Files, context, plugin_name, resolve};
 use super::{
-    EntryMetadata, Heading, Participation, Plan, Publication, Repairs, Resolution, Slot,
+    CheckedView, EntryMetadata, Heading, Participation, Plan, Publication, Repairs, Resolution,
+    Slot,
     participation::{Affected, Dependencies},
 };
 use crate::sync::{actions::TagRevisions, config_references::Repair};
@@ -340,13 +341,25 @@ impl Resolution {
     pub(super) fn finish(self, files: &Files, heading: &Heading<'_>) -> io::Result<HeadingResult> {
         let mut results = self.plan.checked_results(MAX_SOURCE_BYTES)?;
         for path in heading.before.keys() {
-            results.entry(path).or_insert(&files[path].view);
+            if let Entry::Vacant(slot) = results.entry(path) {
+                slot.insert(CheckedView {
+                    view: &files[path].view,
+                    text: heading
+                        .rewrites
+                        .get(path)
+                        .ok_or_else(|| {
+                            io::Error::other(format!("{}: missing checked view", path.display()))
+                        })?
+                        .clone(),
+                    merged: None,
+                });
+            }
         }
         let mut views = BTreeMap::new();
         for path in self.scope.files.keys() {
             let view = results
                 .get(path.as_path())
-                .copied()
+                .map(|checked| checked.view)
                 .or_else(|| files.get(path).map(|stored| &stored.view))
                 .ok_or_else(|| {
                     io::Error::other(format!("{}: missing projected view", path.display()))

@@ -408,9 +408,10 @@ fn projected_views_must_fit_the_writer_and_the_reader() -> io::Result<()> {
     let check = |view, limit| prepare(view)?.checked_results(limit).map(|_| ());
     let plan = prepare(incomplete)?;
     let results = plan.checked_results(MAX_SOURCE_BYTES)?;
-    let generated = results[Path::new(VIEW)];
+    let generated = results[Path::new(VIEW)].view;
     assert!(generated.entries[0].id.is_some() && generated.entries[0].created.is_some());
-    let generated_size = files::serialize(generated, MAX_SOURCE_BYTES)?.len();
+    let generated_size = results[Path::new(VIEW)].text.len();
+    assert_eq!(parse(results[Path::new(VIEW)].text.as_bytes())?, *generated);
     plan.checked_results(generated_size)?;
     assert!(plan.checked_results(generated_size - 1).is_err());
     let mut before_move = view.clone();

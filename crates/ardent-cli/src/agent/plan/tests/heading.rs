@@ -589,6 +589,37 @@ fn approval_expires_when_an_unrelated_field_in_a_rewritten_view_changes() -> io:
 }
 
 #[test]
+fn an_uncommitted_heading_receipt_leaves_later_view_edits_alone() -> io::Result<()> {
+    let (dir, project) = fixture()?;
+    let root = dir.path();
+    resync(root)?;
+    let pending = root.join(".ardent/.pending-reorder.yaml");
+    let saved = root.join(".ardent/interrupted");
+    let record = pending.clone();
+    let backup = saved.clone();
+    let error = attempt(&project, false, |_| {
+        sync::actions::AFTER_HEADING_SCAN.set(Some(Box::new(move || {
+            fs::copy(record, backup)?;
+            Err(io::Error::other("interrupted before exchange"))
+        })));
+        Ok(())
+    })
+    .expect_err("source not exchanged");
+    assert!(
+        error.to_string().contains("interrupted before exchange"),
+        "{error}"
+    );
+    fs::rename(saved, &pending)?;
+    let original = fs::read_to_string(root.join(LINKS))?;
+    let edit = original.replace("See ", "See also ");
+    assert_ne!(edit, original);
+    fs::write(root.join(LINKS), &edit)?;
+    resync(root)?;
+    assert_eq!(fs::read_to_string(root.join(LINKS))?, edit);
+    settled(root)
+}
+
+#[test]
 fn sync_finishes_a_committed_rename_once_after_expiry_and_preserves_a_new_conflict()
 -> io::Result<()> {
     use ardent_eval::predicates::TEST_CLOCK;
@@ -628,6 +659,22 @@ fn sync_finishes_a_committed_rename_once_after_expiry_and_preserves_a_new_confli
         let committed = fs::read(root.join("notes.md"))?;
         assert_eq!(committed, b"# Design\n## Child\n");
         if conflict {
+            let record = fs::read_to_string(&pending)?;
+            let (prefix, _) = record
+                .rsplit_once("views/other.md/links.yaml:")
+                .expect("last replacement");
+            fs::write(&pending, prefix)?;
+            let message = match sync::run(root) {
+                Err(error) => error.to_string(),
+                Ok(report) => report.errors.join(" "),
+            };
+            assert!(
+                message.contains("incomplete or damaged heading plan"),
+                "{message}"
+            );
+            assert_eq!(fs::read_to_string(&pending)?, prefix);
+            assert_eq!(fs::read_to_string(root.join(TAGS))?, before[2]);
+            fs::write(&pending, record)?;
             let edit = format!("{}\n# External\n", before[3]);
             fs::write(root.join(LINKS), &edit)?;
             let message = match sync::run(root) {

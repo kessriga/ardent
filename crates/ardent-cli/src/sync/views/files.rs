@@ -229,11 +229,22 @@ pub(super) fn valid_view_path(path: &Path) -> bool {
         && path.extension().is_some_and(|ext| ext == "yaml")
 }
 
+pub(super) fn at_path(path: &Path, error: io::Error) -> io::Error {
+    let message = format!("{}: {error}", path.display());
+    if error
+        .get_ref()
+        .is_some_and(|cause| cause.is::<layout::RecoveryRequired>())
+    {
+        return io::Error::new(error.kind(), layout::RecoveryRequired(message));
+    }
+    io::Error::new(error.kind(), message)
+}
+
 pub(super) fn check_revision(root: &Path, path: &Path, expected: Option<&str>) -> io::Result<()> {
     let actual = match read_regular(root, path) {
         Ok(bytes) => Some(structure::content_hash(&bytes)),
         Err(err) if err.kind() == io::ErrorKind::NotFound => None,
-        Err(err) => return Err(err),
+        Err(err) => return Err(at_path(path, err)),
     };
     if actual.as_deref() != expected {
         return Err(io::Error::other(format!(

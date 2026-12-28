@@ -333,6 +333,7 @@ impl Relocation<'_> {
                 config: raw,
                 original_config: text,
                 before: &originals,
+                rewrites: &effects.writes,
                 scope: &scope,
                 metadata: document.metadata,
             })?;

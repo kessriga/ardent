@@ -1287,10 +1287,11 @@ of every entry and declaration it changes. Both paths can save an edit that intr
 outline after saving.
 
 If the source changed but refresh failed, run `ardent sync` to finish the saved rename. Ardent saves the planned
-configuration and view contents in `.ardent/.pending-reorder.yaml` before writing the source. Sync keeps the same
-declaration targets, entry IDs, creation times and order even if you have cleared the cache. If another editor changed a
-pending file, sync names the file and keeps both the edit and the recovery record. Finish recovery before switching to
-an older Ardent version.
+configuration and view contents in `.ardent/.pending-reorder.yaml` before writing the source. Sync verifies the complete
+plan and keeps the same declaration targets, entry IDs, creation times and order even if you have cleared the cache. If
+another editor changed a pending file, sync names the file and keeps both the edit and the recovery record. If the
+rename stopped before replacing the source, sync discards the plan and keeps later view edits. Finish recovery before
+switching to an older Ardent version.
 
 The recovery record can hold up to 64 MiB, including the contents of every file the rename replaces after saving the
 source. If the record exceeds that limit, Ardent stops before changing the source. A rejected rename leaves nothing for

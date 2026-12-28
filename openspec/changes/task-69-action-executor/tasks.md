@@ -45,6 +45,8 @@
 - [x] 3.5 Save the complete heading publication before source exchange. Recover the exact reviewed replacements after
   each write, including recovered declarations, generated entry IDs, ordering and moves. Preserve conflicting edits
   and support earlier receipts.
+- [x] 3.6 Protect the complete heading plan and preserve metadata on whole-view moves. Discard abandoned renames, flush
+      replayed removals, name failed files and reuse the checked YAML. Test each recovery boundary.
 
 ## 4. Verify the integrated change
 

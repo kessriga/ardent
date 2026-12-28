@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-18 01:15'
-updated_date: '2026-12-26 18:42'
+updated_date: '2026-12-28 08:41'
 labels: []
 dependencies:
   - TASK-68
@@ -150,6 +150,10 @@ recovery in the fast gate.
 
 Persist the validated heading replacements before publishing source. Use one writer for normal completion and recovery,
 retain old receipts, and compare interrupted publication at every write boundary with uninterrupted publication.
+
+Address the six recovery review findings. Preserve whole-view metadata, verify complete receipts, discard unpublished
+heading intent, flush removals on replay, identify failing paths and reuse the checked YAML. Test each boundary and
+repeat the real CLI interruptions.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -375,4 +379,18 @@ The first fast run reported 2200.74 seconds across a clock jump and failed on a 
 the assertion and left two overlapping declaration deletion cases to the full gate, covering reference metadata pruning
 and local deletion with shared fingerprints. The final just check-fast passed in 560.11 seconds, including 43 heading
 tests, three publication tests and 180 sync tests. The maintainer's full gate remains open.
+
+Heading recovery now verifies a checksum over the complete plan, reads earlier receipts and discards an abandoned rename
+when the original source identity and bytes still match. Publication reuses checked YAML, preserves metadata on
+whole-view moves, names failing paths and flushes completed arrivals and removals during replay.
+
+The first fast run failed after 454.44 seconds because a new test compared its unsynced fixture with a view that had
+acquired reference metadata. Synced the fixture before simulating the interruption and retained the byte comparison. The
+final just check-fast passed in 569.93 seconds, including 44 heading, seven publication and 180 sync tests. No cases
+were removed. All 21 strict OpenSpec checks and 47 CLI regression cases passed.
+
+Real CLI interruptions on macOS verified the original edit, complete-plan checks, recovery of earlier receipts, errors
+for a directory and an unreadable file, and extended attributes on new destinations. Separate probes verified the 64 MiB
+limit, declaration targets, six entry IDs, their order and the backlink summary. The full just check remains with the
+maintainer.
 <!-- SECTION:NOTES:END -->

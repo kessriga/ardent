@@ -132,6 +132,23 @@ external edits and never publish a rejected rename.
 - **THEN** both runs preserve the planned IDs, creation times, entry order and backlink summaries
 - **AND** each moved entry appears once at its destination even when a view both sends and receives entries
 
+#### Scenario: A whole view moves to a new path
+
+- **WHEN** a rename moves all entries from a single view to a new view with no other contributors
+- **THEN** the destination retains the original file's access and extended metadata, including after recovery
+
+#### Scenario: A directory flush failed after a move
+
+- **WHEN** sync finds an arrival already in place
+- **THEN** it flushes the destination directory before removing the originals
+- **WHEN** sync finds the original already removed
+- **THEN** it flushes the nearest surviving parent directory before clearing the receipt
+
+#### Scenario: Recovery cannot read or replace a view
+
+- **WHEN** a pending view is inaccessible or no longer a regular file
+- **THEN** sync names the affected file and retains the receipt
+
 #### Scenario: A view changes between the last scan and refresh
 
 - **GIVEN** the new node path will make a reference in the view live, with or without a change to the stored entry
@@ -151,3 +168,6 @@ external edits and never publish a rejected rename.
 
 - **WHEN** the action fails its last check after staging and the reader runs sync twice
 - **THEN** neither sync applies any part of the rejected rename or reports an outstanding rename to finish
+- **WHEN** an interruption leaves a pending heading rename and a reader edits a view while the original source file and
+  its contents remain unchanged
+- **THEN** sync discards the pending rename and preserves the reader's edit

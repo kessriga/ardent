@@ -56,9 +56,27 @@ pub(in crate::sync) struct Receipt {
     fixed_string_fields: Option<BTreeSet<String>>,
     views: BTreeMap<PathBuf, Revisions<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    heading: Option<Publication>,
+    heading: Option<Heading>,
     #[serde(skip)]
     record_digest: Option<String>,
+}
+
+#[derive(Deserialize, PartialEq, Serialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Heading {
+    Checked {
+        checksum: String,
+        replacements: Publication,
+    },
+    Previous(Publication),
+}
+
+impl Heading {
+    fn plan(&self) -> &Publication {
+        match self {
+            Self::Checked { replacements, .. } | Self::Previous(replacements) => replacements,
+        }
+    }
 }
 
 /// Apply a verified change of node paths once to each original document.
@@ -146,7 +164,7 @@ pub(in crate::sync) fn stage(
     let mut views = BTreeMap::new();
     let mut config = None;
     for (path, encoded) in &effects.writes {
-        let original = read_regular(&dir, path)?;
+        let original = read_regular(&dir, path).map_err(|error| files::at_path(path, error))?;
         let before = structure::content_hash(&original);
         if effects.original.get(path) != Some(&before)
             || approved
@@ -217,24 +235,33 @@ pub(in crate::sync) fn stage(
             None
         },
         views,
-        heading: heading.cloned(),
+        heading: None,
         record_digest: None,
     };
-    receipt.validate(&dir)?;
+    if let Some(plan) = heading {
+        receipt.heading = Some(Heading::Checked {
+            checksum: receipt.checksum(plan)?,
+            replacements: plan.clone(),
+        });
+    }
     let encoded = yaml::to_string(&receipt)?;
     if encoded.len() > MAX_SOURCE_BYTES {
         return Err(io::Error::other(
             "The reorder recovery record exceeds the size limit",
         ));
     }
-    if let Some(publication) = &receipt.heading {
+    if let Some(publication) = heading {
         let saved = read_receipt(&encoded)?;
-        if !matches!(saved, Pending::Source(saved) if saved.heading == receipt.heading) {
+        if !matches!(saved, Pending::Source(saved) if saved.heading == receipt.heading && saved.validate().is_ok())
+        {
             return Err(io::Error::other(
                 "Cannot preserve the reviewed heading replacements",
             ));
         }
+        publication.validate(&dir)?;
         publication.preflight(&dir)?;
+    } else {
+        receipt.validate()?;
     }
     let private = Stage::new(&layout::create_dir(&dir, "cache/tmp")?)?;
     let mut record = NamedTempFile::new_in(private.path())?;
@@ -261,7 +288,23 @@ pub(in crate::sync) fn stage(
 }
 
 impl Receipt {
-    fn validate(&self, dir: &Path) -> io::Result<()> {
+    fn checksum(&self, plan: &Publication) -> io::Result<String> {
+        let mut digest = blake3::Hasher::new();
+        serde_json::to_writer(
+            &mut digest,
+            &(
+                &self.schema,
+                &self.file,
+                &self.source,
+                &self.identities,
+                &self.paths,
+                plan,
+            ),
+        )?;
+        Ok(digest.finalize().to_hex().to_string())
+    }
+
+    fn validate(&self) -> io::Result<()> {
         let normal = |path: &Path| {
             path.components()
                 .all(|c| matches!(c, Component::Normal(n) if n != ".git" && n != ARDENT_DIR))
@@ -285,8 +328,8 @@ impl Receipt {
             || !normal(Path::new(&self.file))
             || (self.paths.is_empty() && self.deleted.is_none() && self.heading.is_none())
             || (self.views.is_empty() && self.config.is_none() && self.heading.is_none())
-            || self.heading.as_ref().is_some_and(|plan| {
-                plan.is_empty()
+            || self.heading.as_ref().is_some_and(|heading| {
+                heading.plan().is_empty()
                     || self.identities.is_none()
                     || self.deleted.is_some()
                     || self.config.is_some()
@@ -309,8 +352,15 @@ impl Receipt {
         {
             return Err(io::Error::other("Invalid saved reorder record"));
         }
-        if let Some(heading) = &self.heading {
-            heading.validate(dir)?;
+        if let Some(Heading::Checked {
+            checksum,
+            replacements,
+        }) = &self.heading
+            && *checksum != self.checksum(replacements)?
+        {
+            return Err(io::Error::other(format!(
+                "{RECORD}: incomplete or damaged heading plan"
+            )));
         }
         Ok(())
     }
@@ -354,7 +404,7 @@ impl Receipt {
     pub(in crate::sync) fn check_original_files(&self, dir: &Path) -> io::Result<()> {
         self.check_record(dir)?;
         if let Some(heading) = &self.heading {
-            return heading.originals(dir);
+            return heading.plan().originals(dir);
         }
         for (path, rev) in self.files() {
             let bytes = read_regular(dir, path)
@@ -405,7 +455,7 @@ impl Receipt {
         }
         if let Some(heading) = &self.heading {
             self.check_record(&dir)?;
-            heading.publish(&dir, |_| Ok(()))?;
+            heading.plan().publish(&dir, |_| Ok(()))?;
         }
         for (path, rev) in self.files() {
             let bytes = read_regular(&dir, path)
@@ -508,13 +558,16 @@ pub(in crate::sync) fn recover(root: &Path) -> io::Result<()> {
         Pending::Source(receipt) => receipt,
         Pending::Property(receipt) => return receipt.recover(&dir, text),
     };
-    receipt.validate(&dir)?;
+    receipt.validate()?;
     if receipt.heading.is_some() {
         receipt.record_digest = Some(structure::content_hash(&bytes));
     }
     let (identity, current) = receipt.current_source(root)?;
     // For byte-identical siblings the durable record itself commits the reviewed permutation.
     if receipt.is_published_source(identity, &current) {
+        if let Some(heading) = &receipt.heading {
+            heading.plan().validate(&dir)?;
+        }
         return receipt.finish(root);
     }
     if current != receipt.source.before
@@ -524,6 +577,10 @@ pub(in crate::sync) fn recover(root: &Path) -> io::Result<()> {
             .is_some_and(|ids| ids.before != identity)
     {
         return Err(conflict(Path::new(&receipt.file)));
+    }
+    // Heading publication starts with the source exchange. Until then no view is ours to restore.
+    if receipt.heading.is_some() {
+        return receipt.discard(root);
     }
     receipt.check_original_files(&dir)?;
     // A creation may have staged additions against the remapped tag view.

@@ -130,6 +130,26 @@ impl<'a> ValidatedChange<'a> {
 }
 
 impl Replacement {
+    /// Install a staged copy with the original metadata, leaving any concurrent arrival intact.
+    pub(in crate::sync) fn publish_new(self, root: &Path, path: &Path) -> io::Result<()> {
+        let directory = Directory::open(root, path.parent().ok_or_else(stale)?)?;
+        let destination = path.file_name().ok_or_else(stale)?;
+        let name = OsStr::new(CANDIDATE);
+        let entry = self.staging_dir.open_entry(name)?;
+        if !matches_file(
+            &self.stage.path().join(CANDIDATE),
+            self.identity,
+            self.digest,
+            &self.access,
+            None,
+        )? {
+            return Err(stale());
+        }
+        self.staging_dir
+            .move_noreplace(name, &directory, destination, &entry)?;
+        layout::sync_dir(&directory.pinned_path()?)
+    }
+
     /// Promote only a fully written candidate from the cache into private recovery storage.
     pub(in crate::sync) fn retain_for_exchange(mut self, storage: &Directory) -> io::Result<Self> {
         let stage = Stage::new(&storage.pinned_path()?)?;
