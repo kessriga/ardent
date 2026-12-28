@@ -105,6 +105,17 @@ fn read(text: &str) -> io::Result<Value> {
     yaml::read_project_record(text).map_err(io::Error::other)
 }
 
+pub(in crate::sync) fn affected_tags(
+    text: &str,
+    paths: &BTreeMap<String, String>,
+) -> io::Result<BTreeSet<String>> {
+    Ok(locations(&read(text)?)
+        .into_iter()
+        .filter(|item| ardent_core::outline::remap_path(paths, &item.path).is_some())
+        .filter_map(|item| item.keys.into_iter().nth(1))
+        .collect())
+}
+
 pub(in crate::sync) fn occurrences(text: &str) -> io::Result<Vec<String>> {
     // A reference marker is literal unless YAML escapes or tags can produce it.
     if !text.contains(['@', '\\', '!']) {

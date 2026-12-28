@@ -1,3 +1,4 @@
+mod heading;
 mod initialization;
 mod relocation;
 mod workspace;
@@ -761,6 +762,7 @@ fn approved_plan_rejects_a_different_declaration_with_the_same_local_name() -> i
             path: path.into(),
             hash: String::new(),
             deletion_id: None,
+            heading_metadata: None,
         }],
     };
     assert!(

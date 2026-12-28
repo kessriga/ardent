@@ -14,6 +14,7 @@ use super::{Discovery, PreparedEdit, ReferenceSources, Selection, StagedSource};
 use crate::sync::{tag_definitions, views};
 
 pub(super) struct EditSource<'a> {
+    pub(super) heading_metadata: Option<&'a views::EntryMetadata>,
     pub(super) file: &'a str,
     pub(super) bytes: &'a [u8],
     pub(super) outline: &'a Outline,
@@ -31,6 +32,7 @@ pub(super) struct EditSource<'a> {
 impl Selection {
     pub(super) fn edit_source(&mut self) -> EditSource<'_> {
         EditSource {
+            heading_metadata: self.heading_metadata.as_ref(),
             file: &self.file,
             bytes: &self.bytes,
             outline: &self.outline,
@@ -101,6 +103,7 @@ fn with_single_source<T>(
         definitions
     };
     inspect(&mut EditSource {
+        heading_metadata: None,
         file,
         bytes,
         outline: &outline,

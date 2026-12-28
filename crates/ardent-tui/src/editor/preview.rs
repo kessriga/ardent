@@ -43,20 +43,7 @@ impl PickerPreview {
                 execution::acquire(&*service)?
                     .preview(&node, &revision, &request, &|| !execution::cancelled())
             })
-            .and_then(|preview| match preview {
-                ActionPreview::Complete {
-                    digest,
-                    replacements,
-                    moves,
-                    ..
-                } => Ok((
-                    digest,
-                    crate::replacement_review::lines(&replacements, &moves).join("\n"),
-                )),
-                ActionPreview::Outstanding { .. } => {
-                    Err(io::Error::other("Property edit has unresolved inputs"))
-                }
-            })
+            .and_then(property_review)
         })?;
         Ok(Self::Pending(Some(job)))
     }
@@ -69,6 +56,29 @@ impl PickerPreview {
         let result = job.join().and_then(|result| result);
         *self = Self::Editing;
         Some(result.map(|(digest, review)| *self = Self::Ready { digest, review }))
+    }
+}
+
+fn property_review(preview: ActionPreview) -> io::Result<(String, String)> {
+    match preview {
+        ActionPreview::Complete {
+            digest,
+            replacements,
+            moves,
+            notes,
+            ..
+        } => {
+            let mut lines = crate::replacement_review::lines(&replacements, &moves);
+            lines.extend(
+                notes
+                    .iter()
+                    .map(|note| crate::project_dialog::review_text(note)),
+            );
+            Ok((digest, lines.join("\n")))
+        }
+        ActionPreview::Outstanding { .. } => {
+            Err(io::Error::other("Property edit has unresolved inputs"))
+        }
     }
 }
 
@@ -93,6 +103,33 @@ fn preview_when_available(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn property_review_keeps_the_diff_and_all_host_notes() -> io::Result<()> {
+        use ardent_core::actions::ReviewedReplacement;
+        let edit = ReviewedReplacement::from_range(
+            "notes.md",
+            Some("notes.md#Plan"),
+            b"# Plan",
+            2..6,
+            "Design",
+        )?;
+        let notes = [
+            "notes.md#Plan → notes.md#Design",
+            "other.md#Index · update references",
+        ];
+        let (digest, review) = property_review(ActionPreview::Complete {
+            digest: "approved".into(),
+            replacements: vec![edit],
+            moves: vec![],
+            node_path: "notes.md#Design".into(),
+            notes: notes.map(String::from).into(),
+        })?;
+        assert_eq!(digest, "approved");
+        assert!(review.contains("old: \"Plan\"") && review.contains("new: \"Design\""));
+        assert!(review.ends_with(&notes.join("\n")));
+        Ok(())
+    }
 
     #[test]
     fn replacing_a_preview_stops_its_lock_retries() -> io::Result<()> {

@@ -73,16 +73,20 @@ fn backlinks(
     (target,): (String,),
 ) -> wasmtime::Result<(Vec<Backlink>,)> {
     let host = Arc::clone(&store.data().view);
-    let Some(links) = host.backlinks.get(&target) else {
-        return Ok((Vec::new(),));
-    };
+    let links = host
+        .backlinks
+        .get(&target)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
     charge(
         &mut store,
         links
             .iter()
-            .map(|b| mem::size_of::<Backlink>() + b.view.len() + b.anchor.len() + b.summary.len()),
+            .map(|b| mem::size_of::<Backlink>() + b.view.len() + b.anchor.len() + b.summary.len())
+            .chain([mem::size_of::<String>() + target.len()]),
     )?;
-    Ok((links.clone(),))
+    store.data_mut().backlink_reads.insert(target);
+    Ok((links.to_vec(),))
 }
 
 // Bound the host copy before allocating it and charge repeated queries against the calling guest's fuel.

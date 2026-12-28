@@ -43,21 +43,47 @@ fn resolve_with_stored_refs<'a>(
     complete: bool,
     stored: impl Iterator<Item = &'a Reference>,
 ) -> io::Result<(String, bool)> {
+    let saved = saved_references(text, index, complete.then_some(stored), None)?;
+    resolve_selected(text, index, complete, &saved, None)
+        .map(|(text, recovered, _)| (text, recovered))
+}
+
+pub(super) struct SavedReferences {
+    paths: BTreeSet<String>,
+    previous: BTreeMap<String, Reference>,
+}
+
+impl SavedReferences {
+    pub(super) fn values(&self) -> impl Iterator<Item = &Reference> {
+        self.previous.values()
+    }
+}
+
+pub(super) fn saved_references<'a>(
+    text: &str,
+    index: &AnchorIndex<'_>,
+    stored: Option<impl Iterator<Item = &'a Reference>>,
+    moves: Option<&BTreeMap<String, String>>,
+) -> io::Result<SavedReferences> {
     let paths = yaml::paths(text)?;
     let mut previous: BTreeMap<_, _> = metadata(text)?
         .into_iter()
         .map(|reference| (reference.path.clone(), reference))
         .collect();
     // Older projects can already have a selected target's fingerprint in a stored view.
-    if previous.is_empty() && complete {
+    if previous.is_empty()
+        && !paths.is_empty()
+        && let Some(stored) = stored
+    {
         let mut legacy = BTreeMap::new();
-        for reference in stored.filter(|r| {
-            r.status == Status::Confirmed
-                && paths.contains(&r.path)
-                && index.node_type(&r.path).is_none()
-        }) {
+        for reference in stored.filter(|r| r.status == Status::Confirmed) {
+            let moved = moves.and_then(|m| outline::remap_path(m, &reference.path));
+            let path = moved.as_ref().unwrap_or(&reference.path);
+            if !paths.contains(path) || index.node_type(path).is_some() {
+                continue;
+            }
             legacy
-                .entry(&reference.path)
+                .entry(path.clone())
                 .and_modify(|prior: &mut Option<&Reference>| {
                     if prior.is_some_and(|p| p.fingerprint != reference.fingerprint) {
                         *prior = None;
@@ -65,37 +91,73 @@ fn resolve_with_stored_refs<'a>(
                 })
                 .or_insert(Some(reference));
         }
-        for reference in legacy.into_values().flatten() {
-            if index.matching_paths(&reference.fingerprint).count() == 1 {
-                previous.insert(reference.path.clone(), reference.clone());
+        for (path, agreed) in legacy {
+            if let Some(reference) = agreed
+                && index.matching_paths(&reference.fingerprint).take(2).count() == 1
+            {
+                let mut saved = reference.clone();
+                saved.path.clone_from(&path);
+                previous.insert(path, saved);
             }
         }
     }
+    previous.retain(|path, _| paths.contains(path));
+    Ok(SavedReferences { paths, previous })
+}
+
+fn resolve_selected(
+    text: &str,
+    index: &AnchorIndex<'_>,
+    complete: bool,
+    saved: &SavedReferences,
+    destinations: Option<&BTreeSet<String>>,
+) -> io::Result<(String, bool, BTreeSet<String>)> {
+    let SavedReferences { paths, previous } = saved;
+    let mut affected = BTreeMap::new();
     let mut recovers_existing = false;
     let mut replacements = BTreeMap::new();
     let mut refs = BTreeMap::new();
     for path in paths {
-        let reference = if let Some(mut reference) = previous.get(&path).cloned() {
+        let reference = if let Some(mut reference) = previous.get(path).cloned() {
             if complete {
                 index.resolve(&mut reference);
             } else {
                 index.resolve_exact(&mut reference);
             }
             reference
-        } else if let Some(reference) = index.reference(&path) {
+        } else if let Some(reference) = index.reference(path) {
             reference
         } else {
             continue;
         };
-        recovers_existing |= previous.get(&path).is_some_and(|saved| *saved != reference);
-        if reference.path != path {
+        if let Some(selected) = destinations {
+            if !selected.contains(&reference.path) {
+                if let Some(original) = previous.get(path) {
+                    refs.entry(path.clone()).or_insert_with(|| original.clone());
+                }
+                continue;
+            }
+            if previous.get(path) != Some(&reference) {
+                affected.insert(path.clone(), reference.path.clone());
+            }
+        }
+        recovers_existing |= previous.get(path).is_some_and(|saved| *saved != reference);
+        if reference.path != *path {
             recovers_existing = true;
-            replacements.insert(path, reference.path.clone());
+            replacements.insert(path.clone(), reference.path.clone());
         }
         refs.entry(reference.path.clone()).or_insert(reference);
     }
+    if destinations.is_some() && affected.is_empty() {
+        return Ok((text.to_owned(), false, BTreeSet::new()));
+    }
+    let owners = if affected.is_empty() {
+        BTreeSet::new()
+    } else {
+        yaml::affected_tags(text, &affected)?
+    };
     let rewritten = yaml::rewrite(text, &replacements, &refs.into_values().collect::<Vec<_>>())?;
-    Ok((rewritten, recovers_existing))
+    Ok((rewritten, recovers_existing, owners))
 }
 
 pub(in crate::sync) fn remap(
@@ -140,7 +202,7 @@ pub(in crate::sync) fn remap(
 }
 
 pub(super) struct Repair {
-    text: String,
+    pub(super) text: String,
     pub(super) config: Config,
     pub(super) recovers_existing: bool,
 }
@@ -164,6 +226,31 @@ impl Repair {
     ) -> io::Result<Option<Self>> {
         let (text, recovers_existing) =
             resolve_with_stored_refs(original, index, complete, stored)?;
+        Self::checked(root, original, resolved, text, recovers_existing)
+    }
+
+    pub(super) fn heading(
+        root: &Path,
+        original: &str,
+        resolved: &TagDefinitions,
+        index: &AnchorIndex<'_>,
+        saved: &SavedReferences,
+        destinations: &BTreeSet<String>,
+        owners: &mut BTreeSet<String>,
+    ) -> io::Result<Option<Self>> {
+        let (text, recovered, affected) =
+            resolve_selected(original, index, true, saved, Some(destinations))?;
+        owners.extend(affected);
+        Self::checked(root, original, resolved, text, recovered)
+    }
+
+    fn checked(
+        root: &Path,
+        original: &str,
+        resolved: &TagDefinitions,
+        text: String,
+        recovers_existing: bool,
+    ) -> io::Result<Option<Self>> {
         if text == original {
             return Ok(None);
         }

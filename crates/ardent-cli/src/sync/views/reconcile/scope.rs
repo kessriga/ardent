@@ -1,0 +1,525 @@
+//! A rename changes entries, reads summaries and replaces complete files.
+use std::collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry};
+use std::io;
+use std::path::{Path, PathBuf};
+
+use ardent_core::structure;
+use ardent_core::view::{AnchorIndex, ViewEntry, ViewFile};
+use ardent_format::{MAX_SOURCE_BYTES, ViewPlugin};
+use serde::Serialize;
+
+use super::super::{Candidates, Files, context, plugin_name, resolve};
+use super::{
+    CheckedView, EntryMetadata, Heading, Participation, Plan, Publication, Repairs, Resolution,
+    Slot,
+    participation::{Affected, Dependencies},
+};
+use crate::sync::{actions::TagRevisions, config_references::Repair};
+
+pub(super) type Failures = BTreeMap<Slot, String>;
+
+#[derive(Default)]
+pub(in crate::sync) struct Reconciliation {
+    guarded: TagRevisions,
+    approval: String,
+    metadata: EntryMetadata,
+    publication: Publication,
+}
+
+impl Reconciliation {
+    /// Guard every affected file through refresh, including references that need no rewrite.
+    pub(in crate::sync) fn files(&self) -> &TagRevisions {
+        &self.guarded
+    }
+
+    pub(in crate::sync) fn approval(&self) -> &str {
+        &self.approval
+    }
+
+    pub(in crate::sync) fn metadata(&self) -> &EntryMetadata {
+        &self.metadata
+    }
+
+    pub(in crate::sync::views) fn publication(&self) -> &Publication {
+        &self.publication
+    }
+
+    pub(in crate::sync) fn published_revisions(mut self) -> TagRevisions {
+        self.publication.track(&mut self.guarded);
+        self.guarded
+    }
+}
+
+pub(in crate::sync::views) struct HeadingResult {
+    pub changes: Vec<Change>,
+    pub owners: BTreeSet<String>,
+    pub views: BTreeMap<PathBuf, ViewFile>,
+    pub repair: Option<Repair>,
+    pub declarations: BTreeSet<String>,
+    pub warnings: Vec<String>,
+    pub publication: Reconciliation,
+}
+
+#[derive(Serialize)]
+pub(in crate::sync::views) struct Change {
+    pub path: PathBuf,
+    pub entry: ViewEntry,
+    pub slot: usize,
+    pub position: Option<usize>,
+    pub assigned_id: Option<String>,
+    pub added_creation_time: bool,
+    pub participation: Participation,
+}
+
+#[derive(Default)]
+pub(super) struct HeadingViews {
+    pub(super) files: TagRevisions,
+    observed: Dependencies,
+    reads: BTreeMap<Slot, BTreeSet<String>>,
+    affected: BTreeMap<PathBuf, BTreeMap<usize, Affected>>,
+    origins: BTreeMap<PathBuf, BTreeMap<Option<String>, VecDeque<Slot>>>,
+    pub(super) affected_ids: BTreeSet<String>,
+    pub(super) repairs: Repairs,
+    plugins: BTreeMap<String, String>,
+}
+
+impl Heading<'_> {
+    pub(super) fn changes(
+        &self,
+        files: &Files,
+        candidates: &Candidates,
+        dependencies: &Dependencies,
+    ) -> HeadingViews {
+        let mut scope = HeadingViews::default();
+        scope.observed.readers.clone_from(&dependencies.readers);
+        for path in self.before.keys() {
+            scope.include(files, path);
+        }
+        for (path, entries) in candidates {
+            let raw = &files[path].view;
+            let original = self.before.get(path).unwrap_or(raw);
+            for (slot, candidate) in entries.iter().enumerate() {
+                let input = &raw.entries[slot];
+                let new = &candidate.entry;
+                let old = &original.entries[slot];
+                let Some(affected) = self.scope.select(
+                    self.document.file,
+                    &(path.clone(), slot),
+                    old,
+                    input,
+                    candidate,
+                    dependencies,
+                ) else {
+                    continue;
+                };
+                if let Some(id) = &new.id {
+                    scope.affected_ids.insert(id.clone());
+                }
+                if let Some(destination) = &affected.write_to {
+                    scope.include(files, path);
+                    scope.include(files, destination);
+                }
+                scope
+                    .affected
+                    .entry(path.clone())
+                    .or_default()
+                    .insert(slot, affected);
+            }
+        }
+        scope
+    }
+
+    fn describe(
+        &self,
+        path: &Path,
+        slot: usize,
+        affected: &Affected,
+        input: &ViewEntry,
+        entry: &ViewEntry,
+    ) -> Change {
+        let old = self
+            .before
+            .get(path)
+            .map_or(input, |view| &view.entries[slot]);
+        let moved = affected
+            .write_to
+            .as_deref()
+            .is_some_and(|target| target != path);
+        Change {
+            path: path.to_owned(),
+            slot,
+            position: (moved || affected.position != slot).then_some(affected.position),
+            assigned_id: entry.id.clone().filter(|_| old.id != entry.id),
+            added_creation_time: old.created.is_none() && entry.created.is_some(),
+            entry: entry.clone(),
+            participation: affected.participation.clone(),
+        }
+    }
+}
+
+impl HeadingViews {
+    pub(super) fn participates(&self, path: &Path, slot: usize) -> bool {
+        self.affected(path, slot).is_some()
+    }
+
+    fn affected(&self, path: &Path, slot: usize) -> Option<&Affected> {
+        self.affected.get(path)?.get(&slot)
+    }
+
+    fn changed(&self, path: &Path, slot: usize) -> bool {
+        self.affected(path, slot)
+            .is_some_and(|a| matches!(a.participation, Participation::Edit(_)))
+    }
+
+    pub(super) fn affected_paths(&self) -> impl Iterator<Item = &PathBuf> {
+        self.affected.keys().chain(self.files.keys())
+    }
+
+    pub(super) fn include(&mut self, files: &Files, path: &Path) {
+        self.files
+            .entry(path.to_owned())
+            .or_insert_with(|| files.get(path).and_then(|stored| stored.digest.clone()));
+    }
+
+    fn approval(
+        &self,
+        changes: &[Change],
+        views: &mut BTreeMap<PathBuf, ViewFile>,
+        config: Option<(String, String)>,
+    ) -> io::Result<String> {
+        let mut digest = blake3::Hasher::new();
+        serde_json::to_writer(
+            &mut digest,
+            &(
+                &self.files,
+                &self.repairs,
+                &self.plugins,
+                config,
+                &self.affected,
+            ),
+        )?;
+        // Written entries are bound below in final order. Bind just the inputs read elsewhere.
+        for change in changes {
+            if !self.files.contains_key(&change.path) {
+                serde_json::to_writer(&mut digest, change)?;
+            }
+        }
+        for (path, view) in views {
+            serde_json::to_writer(&mut digest, &(path, view.entries.len()))?;
+            for entry in &mut view.entries {
+                // Authored timestamps are bound by the original revisions. Generated times vary across previews.
+                let created = entry.created.take();
+                serde_json::to_writer(&mut digest, &(created.is_some(), &*entry))?;
+                entry.created = created;
+            }
+        }
+        Ok(digest.finalize().to_hex().to_string())
+    }
+
+    // Preserved duplicate or missing IDs retain their relative order.
+    pub(super) fn record(
+        &mut self,
+        destination: &Path,
+        entry: &ViewEntry,
+        source: &Path,
+        slot: usize,
+    ) {
+        self.origins
+            .entry(destination.to_owned())
+            .or_default()
+            .entry(entry.id.clone())
+            .or_default()
+            .push_back((source.to_owned(), slot));
+    }
+
+    fn projected_slots(&mut self, plan: &Plan, files: &Files) -> io::Result<BTreeMap<Slot, Slot>> {
+        let mut slots = BTreeMap::new();
+        let final_views: BTreeMap<_, _> = plan.writes().collect();
+        for (path, view) in final_views {
+            for (index, entry) in view.entries.iter().enumerate() {
+                let source = self
+                    .origins
+                    .get_mut(path)
+                    .and_then(|ids| ids.get_mut(&entry.id))
+                    .and_then(VecDeque::pop_front)
+                    .ok_or_else(|| {
+                        io::Error::other(format!("{}: missing original view entry", path.display()))
+                    })?;
+                let (file, slot) = &source;
+                let input = &files[file].view.entries[*slot];
+                if *slot != index || input.id != entry.id || input.created != entry.created {
+                    self.affected
+                        .entry(file.clone())
+                        .or_default()
+                        .entry(*slot)
+                        .or_insert_with(|| Affected {
+                            participation: Participation::Metadata,
+                            write_to: Some(path.to_owned()),
+                            position: index,
+                        })
+                        .position = index;
+                }
+                if !entry.refs.is_empty() {
+                    slots.insert((path.to_owned(), index), source);
+                }
+            }
+        }
+        self.origins.clear();
+        Ok(slots)
+    }
+
+    pub(super) fn validate(
+        &mut self,
+        plan: &Plan,
+        files: &Files,
+        mut summaries: context::Summaries,
+        previous: &Failures,
+        plugins: &[ViewPlugin],
+        errors: &mut Vec<String>,
+    ) -> io::Result<Dependencies> {
+        let mut slots = self.projected_slots(plan, files)?;
+        let mut observed = std::mem::take(&mut self.observed);
+        let mut reads = std::mem::take(&mut observed.targets);
+        let mut reached = vec![false; summaries.rows.len()];
+        for (i, row) in summaries.rows.iter_mut().enumerate() {
+            if let Some((path, slot)) = slots.remove(&(row.file.clone(), row.slot)) {
+                row.file = path;
+                row.slot = slot;
+            }
+            if let Some(mut checks) = self.reads.remove(&(row.file.clone(), row.slot)) {
+                row.reads.append(&mut checks);
+            }
+            if self.changed(&row.file, row.slot) {
+                reached[i] = true;
+                reads.append(&mut row.reads);
+            }
+        }
+        // An entry can check backlinks without contributing a summary itself.
+        for (_, mut checks) in std::mem::take(&mut self.reads) {
+            reads.append(&mut checks);
+        }
+        while let Some(target) = reads.pop_first() {
+            for i in summaries.targets.remove(&target).into_iter().flatten() {
+                if !reached[i] {
+                    reached[i] = true;
+                    reads.append(&mut summaries.rows[i].reads);
+                }
+            }
+            observed.targets.insert(target);
+        }
+        let mut contributors = self
+            .affected
+            .iter()
+            .filter(|(_, entries)| {
+                entries
+                    .values()
+                    .any(|a| !matches!(a.participation, Participation::Metadata))
+            })
+            .map(|(path, _)| plugin_name(path))
+            .chain(observed.readers.iter().map(|(path, _)| plugin_name(path)))
+            .collect::<io::Result<BTreeSet<_>>>()?;
+        for (row, used) in summaries.rows.iter().zip(reached) {
+            if used {
+                contributors.insert(plugin_name(&row.file)?);
+            }
+            if let Some(failure) = &row.failure
+                && (used || previous.get(&(row.file.clone(), row.slot)) != Some(&failure.reason))
+            {
+                errors.push(failure.message.clone());
+            }
+        }
+        self.plugins = plugins
+            .iter()
+            .filter(|plugin| contributors.contains(plugin.name.as_str()))
+            .map(|plugin| (plugin.name.clone(), plugin.revision_hash.clone()))
+            .collect();
+        Ok(observed)
+    }
+}
+
+impl Resolution {
+    pub(super) fn finish(self, files: &Files, heading: &Heading<'_>) -> io::Result<HeadingResult> {
+        let mut results = self.plan.checked_results(MAX_SOURCE_BYTES)?;
+        for path in heading.before.keys() {
+            if let Entry::Vacant(slot) = results.entry(path) {
+                slot.insert(CheckedView {
+                    view: &files[path].view,
+                    text: heading
+                        .rewrites
+                        .get(path)
+                        .ok_or_else(|| {
+                            io::Error::other(format!("{}: missing checked view", path.display()))
+                        })?
+                        .clone(),
+                    merged: None,
+                });
+            }
+        }
+        let mut views = BTreeMap::new();
+        for path in self.scope.files.keys() {
+            let view = results
+                .get(path.as_path())
+                .map(|checked| checked.view)
+                .or_else(|| files.get(path).map(|stored| &stored.view))
+                .ok_or_else(|| {
+                    io::Error::other(format!("{}: missing projected view", path.display()))
+                })?;
+            views.insert(path.clone(), view.clone());
+        }
+        let mut changes = Vec::new();
+        let mut metadata = EntryMetadata::default();
+        let mut owners = BTreeSet::new();
+        for (path, entries) in &self.scope.affected {
+            for (&slot, affected) in entries {
+                let input = &files[path].view.entries[slot];
+                let destination = affected.write_to.as_ref().unwrap_or(path);
+                let entry = if let Some(view) = views.get(destination) {
+                    view.entries.get(affected.position).ok_or_else(|| {
+                        io::Error::other(format!(
+                            "{}: missing projected entry",
+                            destination.display()
+                        ))
+                    })?
+                } else {
+                    input
+                };
+                let change = heading.describe(path, slot, affected, input, entry);
+                // Only allocations that survive publication belong to a later hosted step.
+                if let Some(id) = &change.assigned_id {
+                    metadata
+                        .ids
+                        .entry(path.clone())
+                        .or_default()
+                        .insert(slot, id.clone());
+                }
+                if change.added_creation_time {
+                    metadata.created.clone_from(&entry.created);
+                }
+                if let Participation::Edit(edit) = &change.participation
+                    && let Some(owner) = &edit.owner
+                {
+                    owners.insert(owner.clone());
+                }
+                changes.push(change);
+            }
+        }
+        let updated = self
+            .repair
+            .as_ref()
+            .map(|repair| repair.text.as_str())
+            .or_else(|| (heading.config != heading.original_config).then_some(heading.config));
+        let publication = Publication::prepare(
+            files,
+            &self.plan,
+            results,
+            updated.map(|text| (heading.original_config, text)),
+        )?;
+        let config = updated.map(|text| {
+            (
+                structure::content_hash(heading.original_config.as_bytes()),
+                structure::content_hash(text.as_bytes()),
+            )
+        });
+        let approval = self.scope.approval(&changes, &mut views, config)?;
+        let mut guarded = self.scope.files;
+        let keepers = self
+            .scope
+            .repairs
+            .keepers
+            .values()
+            .flatten()
+            .map(|owner| &owner.file);
+        for path in changes.iter().map(|change| &change.path).chain(keepers) {
+            guarded
+                .entry(path.clone())
+                .or_insert_with(|| files[path].digest.clone());
+        }
+        Ok(HeadingResult {
+            owners,
+            changes,
+            views,
+            repair: self.repair,
+            declarations: self.declarations,
+            warnings: self.warnings,
+            publication: Reconciliation {
+                guarded,
+                approval,
+                metadata,
+                publication,
+            },
+        })
+    }
+}
+
+impl HeadingViews {
+    // Compare the scoped writes with the original snapshot to find indirect edits.
+    // Rechecking a contributor's resolved fields also traces the reads needed to reproduce them.
+    pub(super) fn check_fields(
+        &mut self,
+        index: &AnchorIndex<'_>,
+        files: &Files,
+        candidates: &Candidates,
+        plugins: &mut [ViewPlugin],
+        previous: &mut [ViewPlugin],
+        errors: &mut Vec<String>,
+    ) -> io::Result<()> {
+        for (path, entries) in candidates {
+            let name = plugin_name(path)?;
+            let Some(plugin) = plugins.iter_mut().find(|p| p.name == name) else {
+                continue;
+            };
+            let mut previous = previous.iter_mut().find(|p| p.name == name);
+            for (slot, candidate) in entries.iter().enumerate() {
+                let input = candidate
+                    .resolved_fields
+                    .as_deref()
+                    .unwrap_or(&files[path].view.entries[slot].fields);
+                let proposed = plugin.check(input);
+                let key = (path.clone(), slot);
+                let mut reads = plugin.take_backlink_reads();
+                if let Some(prior) = previous.as_deref_mut() {
+                    self.observed.observe(
+                        &key,
+                        input,
+                        prior.check(input).ok().as_ref(),
+                        proposed.as_ref().ok(),
+                        candidate,
+                        &mut reads,
+                    );
+                }
+                if !self.participates(path, slot) || (!candidate.valid && !self.changed(path, slot))
+                {
+                    continue;
+                }
+                let entry = &candidate.entry;
+                let checked = if input.iter().eq(entry.fields.iter()) {
+                    proposed
+                } else {
+                    let checked = plugin.check(&entry.fields);
+                    reads.extend(plugin.take_backlink_reads());
+                    checked
+                };
+                if !reads.is_empty() {
+                    self.reads.insert(key, reads);
+                }
+                let reason = match checked {
+                    Ok(fields) => {
+                        if candidate.valid
+                            && resolve::field_update(index, entry, fields, true).is_none()
+                        {
+                            continue;
+                        }
+                        "the planned view does not reproduce the resolved fields".to_owned()
+                    }
+                    Err(error) => error.to_string(),
+                };
+                errors.push(format!(
+                    "{}: entry {}: {reason}",
+                    path.display(),
+                    entry.id.as_deref().unwrap_or("(without id)")
+                ));
+            }
+        }
+        Ok(())
+    }
+}

@@ -13,7 +13,10 @@ use ardent_core::view;
 use ardent_tui::CommittedAgentEdit;
 use serde::Deserialize;
 
-use crate::sync::{Project, actions, views::identity::PositionDependencies};
+use crate::sync::{
+    Project, actions,
+    views::{EntryMetadata, identity::PositionDependencies},
+};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -40,6 +43,7 @@ struct ReviewedStep {
     path: String,
     hash: String,
     deletion_id: Option<String>,
+    heading_metadata: Option<EntryMetadata>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -252,7 +256,7 @@ impl Plan {
                 action.select_projected(project, &path, None, &mut staged, active)?;
             super::observe(revisions, &file, &disk_revision)?;
             if let Some(id) = action.request().workspace_id()? {
-                positions.observe(selected.position_dependencies(None))?;
+                positions.observe(selected.position_dependencies(None)?)?;
                 let review = selected
                     .prepare_workspace(project, &path, id, &action.arguments, &staged, active)
                     .map_err(|error| {
@@ -284,6 +288,7 @@ impl Plan {
                     path: result,
                     hash: String::new(),
                     deletion_id: None,
+                    heading_metadata: None,
                 });
                 continue;
             }
@@ -305,7 +310,7 @@ impl Plan {
                     }
                 }
             }
-            positions.observe(selected.position_dependencies(Some(&edit)))?;
+            positions.observe(selected.position_dependencies(Some(&edit))?)?;
             // The checked offer and its positions now belong to the plan.
             action.scope = None;
             if !active() {
@@ -332,6 +337,7 @@ impl Plan {
                 path: edit.path.clone(),
                 hash,
                 deletion_id: edit.deleted.as_ref().map(|d| d.id.clone()),
+                heading_metadata: edit.heading_metadata(),
             });
             staged.stage_source(&mut selected, edit)?;
             selected.finish_review()?;
@@ -350,6 +356,7 @@ impl ReviewedStep {
         selected: &mut actions::Selection,
         active: &dyn Fn() -> bool,
     ) -> io::Result<actions::PreparedEdit> {
+        selected.heading_metadata.clone_from(&self.heading_metadata);
         let (mut edit, hash) = self.action.prepare(selected, &self.target_path, active)?;
         // Subsequent reviewed steps have already staged this deleted address in their tag views.
         if let (Some(deleted), Some(id)) = (&mut edit.deleted, &self.deletion_id) {

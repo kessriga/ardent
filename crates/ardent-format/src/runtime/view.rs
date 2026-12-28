@@ -1,6 +1,6 @@
 //! Bind the required stored view interface and its optional inline properties on the same instance.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use ardent_core::properties::Property;
@@ -96,6 +96,7 @@ impl ViewRuntime {
     ) -> Result<T, RuntimeError> {
         let mut instance = match self.active.take() {
             Some(mut i) => {
+                i.store.data_mut().backlink_reads.clear();
                 i.store.data_mut().view = Arc::clone(host);
                 i
             }
@@ -105,6 +106,13 @@ impl ViewRuntime {
         let result = run(&mut instance)?;
         self.active = Some(instance);
         Ok(result)
+    }
+
+    pub(crate) fn take_backlink_reads(&mut self) -> BTreeSet<String> {
+        self.active
+            .as_mut()
+            .map(|instance| std::mem::take(&mut instance.store.data_mut().backlink_reads))
+            .unwrap_or_default()
     }
 
     /// Validates the entry through the component, preserving the normalized field order.

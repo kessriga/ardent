@@ -215,7 +215,7 @@ pub(crate) fn run_at(project: &Project, mode: Run) -> Result<Report, SyncError> 
         Run::Edit(edit) => Some(edit_lock(&ardent_dir, edit.active)?),
         _ => None,
     };
-    run_with_lock(project, mode, edit_lock, None, &BTreeMap::new())
+    run_with_lock(project, mode, edit_lock, None, &BTreeMap::new(), None)
 }
 
 /// Publish progress for verification and scanning before the initial file list is available.
@@ -229,6 +229,7 @@ pub(crate) fn initial_browse(
         None,
         Some(status),
         &BTreeMap::new(),
+        None,
     )
 }
 
@@ -245,6 +246,7 @@ fn run_with_lock(
     held_lock: Option<File>,
     startup_status: Option<&dyn Fn(StartupEvent<'_>)>,
     track_tags: &actions::TagRevisions,
+    published: Option<actions::TagRevisions>,
 ) -> Result<Report, SyncError> {
     let root = project.root.as_path();
     let ardent_dir = root.join(ARDENT_DIR);
@@ -280,7 +282,8 @@ fn run_with_lock(
         Run::Edit(edit) => edit.active,
         _ => &|| true,
     };
-    actions::recover_workspace(project, &project_lock, active)
+    views::removal::recover(&ardent_dir)
+        .and_then(|()| actions::recover_workspace(project, &project_lock, active))
         .and_then(|()| recover_interrupted_edits(root))
         .map_err(|source| SyncError::Io {
             path: ardent_dir.clone(),
@@ -291,6 +294,9 @@ fn run_with_lock(
         reviewed_tags: track_tags.clone(),
         ..Report::default()
     };
+    if let Some(revisions) = &published {
+        report.reviewed_tags.extend(revisions.clone());
+    }
     let blocked = crate::update::recover(&ardent_dir, &mut report.warnings, &mut report.errors);
     let (config, text, dependencies) = settings()?;
     let (mut patterns, overrides) = project_patterns(root, &config).map_err(pattern_error)?;
@@ -471,15 +477,20 @@ fn run_with_lock(
             .map_err(|error| SyncError::Edit(error.into()))?;
         return Ok(report);
     }
-    if let Err(err) = views::sync(
-        &ardent_dir,
-        &walk.files,
-        &mut views,
-        &invalid_views,
-        &config.refs,
-        &mode,
-        &mut report,
-    ) {
+    let result = if published.is_some() {
+        views::refresh_published(&ardent_dir, &walk.files, &mut report)
+    } else {
+        views::sync(
+            &ardent_dir,
+            &walk.files,
+            &mut views,
+            &invalid_views,
+            &config.refs,
+            &mode,
+            &mut report,
+        )
+    };
+    if let Err(err) = result {
         report.errors.push(err.to_string());
     }
     if matches!(mode, Run::Browse { .. }) {

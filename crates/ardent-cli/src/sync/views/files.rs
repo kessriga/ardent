@@ -1,12 +1,12 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::staging::Stage;
-use ardent_core::layout;
+use ardent_core::layout::{self, ARDENT_DIR};
 use ardent_core::structure;
-use ardent_core::view::ViewFile;
+use ardent_core::view::{ViewEntry, ViewFile};
 use ardent_core::yaml;
 use ardent_format::MAX_SOURCE_BYTES;
 
@@ -134,43 +134,19 @@ pub(super) fn visit(
     Ok(unreadable)
 }
 
-fn take_view(root: &Path, path: &Path, expected: &str) -> io::Result<()> {
-    let missing = || io::Error::other("missing view name");
-    let name = path.file_name().ok_or_else(missing)?;
-    let parent = Directory::open(root, path.parent().ok_or_else(missing)?)?;
-    let file = parent.open_entry(name)?;
-    let stage = Stage::new(root)?;
-    let private = Directory::open(stage.path(), Path::new(""))?;
-    parent.move_noreplace(name, &private, name, &file)?;
-    let captured = stage.path().join(name);
-    let checked = read_regular(stage.path(), Path::new(name)).and_then(|bytes| {
-        if structure::content_hash(&bytes) == expected {
-            Ok(())
-        } else {
-            Err(io::Error::other(format!(
-                "{} changed during sync",
-                path.display()
-            )))
-        }
-    });
-    if let Err(error) = checked {
-        if let Err(restore) = private.move_noreplace(name, &parent, name, &file) {
-            stage.keep();
-            return Err(io::Error::other(layout::RecoveryRequired(format!(
-                "{error}. Could not restore the saved view from {}. {restore}",
-                captured.display()
-            ))));
-        }
-        return Err(error);
-    }
-    drop(private);
-    drop(file);
-    stage.close()
-}
+mod destination;
+pub(super) use destination::Destination;
+use destination::Observations;
+pub(in crate::sync) mod removal;
 
-fn remove_view(root: &Path, path: &Path, expected: &str) -> io::Result<()> {
+fn remove_checked(
+    root: &Path,
+    path: &Path,
+    expected: &str,
+    destinations: &[Destination<'_>],
+) -> io::Result<()> {
     let parents = view_parents(root, path)?;
-    take_view(root, path, expected)?;
+    removal::take(root, path, expected, destinations)?;
     clean_parents(root, path, parents)
 }
 
@@ -211,17 +187,47 @@ fn clean_parents(
     Ok(())
 }
 
+fn changed(path: &Path) -> io::Error {
+    io::Error::other(format!("{} changed during sync", path.display()))
+}
+
+pub(super) fn conflict(path: &Path) -> io::Error {
+    io::Error::other(format!(
+        "Cannot reconcile reorder at {}. The external edit is preserved.",
+        path.display()
+    ))
+}
+
+pub(super) fn valid_view_path(path: &Path) -> bool {
+    path.to_str().is_some_and(|name| {
+        !name
+            .split(['/', '\\'])
+            .any(|s| matches!(s, "" | "." | ".." | ".git" | ARDENT_DIR))
+    }) && path.components().all(|c| matches!(c, Component::Normal(_)))
+        && path.starts_with("views")
+        && path.components().count() >= 3
+        && path.extension().is_some_and(|ext| ext == "yaml")
+}
+
+pub(super) fn at_path(path: &Path, error: io::Error) -> io::Error {
+    let message = format!("{}: {error}", path.display());
+    if error
+        .get_ref()
+        .is_some_and(|cause| cause.is::<layout::RecoveryRequired>())
+    {
+        return io::Error::new(error.kind(), layout::RecoveryRequired(message));
+    }
+    io::Error::new(error.kind(), message)
+}
+
 pub(super) fn check_revision(root: &Path, path: &Path, expected: Option<&str>) -> io::Result<()> {
     let actual = match read_regular(root, path) {
         Ok(bytes) => Some(structure::content_hash(&bytes)),
         Err(err) if err.kind() == io::ErrorKind::NotFound => None,
-        Err(err) => return Err(err),
+        Err(err) => return Err(at_path(path, err)),
     };
     if actual.as_deref() != expected {
-        return Err(io::Error::other(format!(
-            "{} changed during sync",
-            root.join(path).display()
-        )));
+        return Err(changed(&root.join(path)));
     }
     Ok(())
 }
@@ -229,7 +235,8 @@ pub(super) fn check_revision(root: &Path, path: &Path, expected: Option<&str>) -
 impl Stored {
     /// Editors do not take Ardent's lock, so recheck their input before replacing it.
     pub fn save(&mut self, root: &Path, path: &Path, view: ViewFile) -> io::Result<()> {
-        self.save_checked(root, path, view, MAX_SOURCE_BYTES, || Ok(()))
+        let text = serialize(&view, MAX_SOURCE_BYTES)?;
+        self.publish(root, path, view, path, &text, &[])
     }
 
     fn check_revision(&self, root: &Path, path: &Path) -> io::Result<()> {
@@ -242,10 +249,13 @@ impl Stored {
         path: &Path,
         view: ViewFile,
         limit: usize,
-        before_write: impl FnOnce() -> io::Result<()>,
+        before_write: impl Fn() -> io::Result<()>,
     ) -> io::Result<()> {
+        if view.entries.is_empty() {
+            return Err(conflict(path));
+        }
         let text = serialize(&view, limit)?;
-        self.publish(root, path, view, path, &text, before_write)
+        self.write_nonempty(root, path, view, path, &text, before_write)
     }
 
     /// Exercise the destination's creation and replacement access before a paired source write.
@@ -322,22 +332,38 @@ impl Stored {
         view: ViewFile,
         source: &Path,
         text: &str,
-        before_write: impl FnOnce() -> io::Result<()>,
+        destinations: &[Destination<'_>],
     ) -> io::Result<()> {
-        if view.entries.is_empty() {
-            before_write()?;
+        if !view.entries.is_empty() {
+            return self.write_nonempty(root, path, view, source, text, || {
+                Observations::read(root, destinations, None)?.recheck(root)
+            });
+        }
+        if let Some(expected) = &self.digest {
             self.check_revision(root, path)?;
-            if let Some(expected) = &self.digest {
-                remove_view(root, path, expected)?;
-            }
-            self.digest = None;
-        } else if let Some(expected) = &self.digest {
+            remove_checked(root, path, expected, destinations)?;
+        } else {
+            Observations::read(root, destinations, None)?.recheck(root)?;
+            self.check_revision(root, path)?;
+        }
+        self.digest = None;
+        self.view = view;
+        Ok(())
+    }
+
+    fn write_nonempty(
+        &mut self,
+        root: &Path,
+        path: &Path,
+        view: ViewFile,
+        source: &Path,
+        text: &str,
+        before_write: impl Fn() -> io::Result<()>,
+    ) -> io::Result<()> {
+        if let Some(expected) = &self.digest {
             let bytes = read_regular(root, path)?;
             if structure::content_hash(&bytes) != *expected {
-                return Err(io::Error::other(format!(
-                    "{} changed during sync",
-                    root.join(path).display()
-                )));
+                return Err(changed(&root.join(path)));
             }
             Target::open(root, path, &bytes)?.replace_checked(
                 &bytes,
@@ -364,6 +390,31 @@ impl Stored {
     }
 }
 
+/// Match repeated insert_by_id without disturbing the order of existing entries.
+pub(super) fn merge_entries(view: &mut ViewFile, mut arrivals: Vec<ViewEntry>) {
+    if arrivals.len() == 1
+        && let Some(entry) = arrivals.pop()
+    {
+        view.insert_by_id(entry);
+        return;
+    }
+    arrivals.sort_by(|a, b| a.id.cmp(&b.id));
+    if view.entries.is_empty() {
+        view.entries = arrivals;
+        return;
+    }
+    let mut merged = Vec::with_capacity(view.entries.len() + arrivals.len());
+    let mut incoming = arrivals.into_iter().peekable();
+    for entry in view.entries.drain(..) {
+        while let Some(next) = incoming.next_if(|next| next.id < entry.id) {
+            merged.push(next);
+        }
+        merged.push(entry);
+    }
+    merged.extend(incoming);
+    view.entries = merged;
+}
+
 pub(super) fn serialize(view: &ViewFile, limit: usize) -> io::Result<String> {
     let text = yaml::to_string(view)?;
     if text.len() > limit {
@@ -375,9 +426,9 @@ pub(super) fn serialize(view: &ViewFile, limit: usize) -> io::Result<String> {
 }
 
 mod moves;
+pub(super) use moves::{Batch, pending_endpoints, recover};
 #[cfg(test)]
-use moves::{Move, finish};
-pub(super) use moves::{move_entry, move_whole_view, pending_endpoints, recover};
+use moves::{move_entries, move_whole_view};
 
 #[cfg(test)]
 mod tests;

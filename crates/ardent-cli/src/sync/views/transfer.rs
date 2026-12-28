@@ -41,7 +41,7 @@ impl Projection {
         self.0.extend(transfer.writes.clone());
     }
 
-    fn load(&self, dir: &Path) -> io::Result<(files::Files, Vec<u8>)> {
+    pub(super) fn load(&self, dir: &Path) -> io::Result<(files::Files, Vec<u8>)> {
         let mut errors = Vec::new();
         let (mut all, unreadable) = files::discover(dir, Default::default(), &mut errors)?;
         if !unreadable.is_empty() {
@@ -400,7 +400,12 @@ impl Transfer {
         Ok(tags)
     }
 
-    fn verify_receivers(&self, dir: &Path, source: &Path, donors: &Donors) -> io::Result<()> {
+    fn receivers<'a>(
+        &'a self,
+        source: &Path,
+        donors: &'a Donors,
+    ) -> io::Result<Vec<files::Destination<'a>>> {
+        let mut receivers = Vec::new();
         for (receiver, sources) in donors {
             if !sources.contains(source) {
                 continue;
@@ -410,11 +415,9 @@ impl Transfer {
                 .get(receiver)
                 .and_then(Option::as_ref)
                 .ok_or_else(|| conflict(receiver))?;
-            if read_regular(dir, receiver)? != expected.as_bytes() {
-                return Err(conflict(receiver));
-            }
+            receivers.push(files::Destination::contents(receiver, expected, None));
         }
-        Ok(())
+        Ok(receivers)
     }
 
     pub fn publish(
@@ -491,7 +494,7 @@ impl Transfer {
                     view,
                     self.donors.get(path).unwrap_or(path),
                     text.as_deref().unwrap_or_default(),
-                    || self.verify_receivers(&dir, path, &donors),
+                    &self.receivers(path, &donors)?,
                 )?;
             }
             checkpoint(path)?;
@@ -508,7 +511,7 @@ pub(in crate::sync) struct Rewritten {
 }
 
 impl Rewritten {
-    fn insert(&mut self, path: &Path, view: ViewFile) -> io::Result<()> {
+    pub(super) fn insert(&mut self, path: &Path, view: ViewFile) -> io::Result<()> {
         let file = path
             .parent()
             .and_then(|dir| dir.strip_prefix("views").ok())
@@ -576,29 +579,7 @@ impl Rewritten {
     }
 
     pub fn reorder(&self, dir: &Path, relocation: &Relocation<'_>) -> io::Result<Self> {
-        let (mut all, bytes) = Projection::default().load(dir)?;
-        for (file, views) in &self.views {
-            for (name, view) in views {
-                all.entry(super::view_path(file, name))
-                    .or_default()
-                    .view
-                    .clone_from(view);
-            }
-        }
-        let text = self
-            .config
-            .as_deref()
-            .unwrap_or(std::str::from_utf8(&bytes).map_err(io::Error::other)?);
-        let mut result = Self {
-            config: relocation.config(text)?,
-            ..Self::default()
-        };
-        for (path, mut stored) in all {
-            if relocation.view(&path, &mut stored.view) {
-                result.insert(&path, stored.view)?;
-            }
-        }
-        Ok(result)
+        Ok(relocation.prepare(dir, self, None)?.rewritten)
     }
 
     pub fn transfer(transfer: &Transfer) -> io::Result<Self> {

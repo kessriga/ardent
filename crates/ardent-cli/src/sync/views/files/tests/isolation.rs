@@ -56,6 +56,61 @@ fn deleting_cache_after_an_interrupted_move_keeps_exactly_one_original_entry() -
 }
 
 #[test]
+fn an_edited_copy_stays_in_conflict_until_the_reader_resolves_it() -> TestResult {
+    for edited in [SOURCE, DESTINATION] {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        interrupt_move(root)?;
+        let journal = receipt(root)?;
+        let original = fs::read_to_string(root.join(edited))?;
+        let changed = original.replace("2026-12-01", "2027-01-01");
+        assert_ne!(original, changed);
+        fs::write(root.join(edited), &changed)?;
+        let source = fs::read(root.join(SOURCE))?;
+        let destination = fs::read(root.join(DESTINATION))?;
+        stage_sibling(root)?;
+        for _ in 0..2 {
+            layout::write_atomic(root, "cache/disposable", b"")?;
+            fs::remove_dir_all(root.join("cache"))?;
+            let report = sync_views(root)?;
+            assert!(
+                report.errors.iter().any(|e| e.contains("4k2m9qx7tb")),
+                "{:?}",
+                report.errors
+            );
+            assert!(journal.exists());
+            assert_eq!(fs::read(root.join(SOURCE))?, source);
+            assert_eq!(fs::read(root.join(DESTINATION))?, destination);
+            assert_sibling_repaired(root)?;
+        }
+        // An edit to the second copy leaves neither digest in the receipt.
+        let other = if edited == SOURCE {
+            DESTINATION
+        } else {
+            SOURCE
+        };
+        let other_original = fs::read_to_string(root.join(other))?;
+        let other_changed = other_original.replace("2026-12-01", "2028-01-01");
+        fs::write(root.join(other), &other_changed)?;
+        assert!(!sync_views(root)?.errors.is_empty());
+        assert!(journal.exists());
+        assert_eq!(fs::read_to_string(root.join(edited))?, changed);
+        assert_eq!(fs::read_to_string(root.join(other))?, other_changed);
+        fs::write(root.join(other), other_original)?;
+        fs::write(root.join(edited), original)?;
+        for _ in 0..2 {
+            assert!(sync_views(root)?.errors.is_empty());
+            assert!(!root.join(SOURCE).exists() && !journal.exists());
+            assert_eq!(
+                parse(&fs::read(root.join(DESTINATION))?)?,
+                parse(ENTRY.as_bytes())?
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn malformed_pending_destination_preserves_both_copies_and_repairs_unrelated_view() -> TestResult {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
@@ -195,7 +250,7 @@ fn oversized_merge_keeps_both_views_and_creates_no_pending_move() -> TestResult 
         &mut files,
         Path::new(SOURCE),
         Path::new(DESTINATION),
-        &entry,
+        &[&entry],
         limit,
     )
     .expect_err("both entries together exceed the limit");

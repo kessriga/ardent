@@ -1036,6 +1036,14 @@ file’s view, even while the plugin is disabled. Sync fills in a missing entry 
 otherwise valid entry. If a move is interrupted, the next sync uses a receipt in `.ardent/.view-moves/` to finish it,
 even after you clear `.ardent/cache/`. Property saves to either view file resume after sync recovers the move.
 
+Sync checks the destinations before removing entries from the source view, even when other entries stay behind. It also
+checks both views before clearing a move receipt. Wait for sync to finish before saving view files in another editor. A
+save after the last check can overwrite a moved entry.
+
+If a view changes during recovery, sync keeps the receipt and reports the two files. If one copy still matches the
+receipt, sync can identify the entry by ID. If both copies changed, compare the views to find the conflicting entries.
+Keep the version you want in one view, preserve its ID and remove only the extra copy. Then run `ardent sync` again.
+
 The outline colors labels by node kind and marks the selected row with `>`. The packaged Rust plugin highlights
 keywords, strings and comments. The Markdown plugin highlights headings, inline code and code blocks. Files opened with
 a scanner-only plugin have a plain source preview and the same navigation keys.
@@ -1214,6 +1222,98 @@ prints `revision TOKEN`. Pass that token to `ardent action run --revision TOKEN 
 a `create-node` action. To remove an eligible node and all its descendants, run
 `ardent action run --revision TOKEN NODE delete-node`. The command takes no action arguments and prints the surviving
 parent's node path. Ardent rejects the edit if the source, owning format, or installed component changed.
+
+To rename a Markdown heading in a project, edit its `name` in the Inspector or use `set-property`. To review the change
+first, use the digest from the preview.
+
+```sh
+ardent action preview 'notes.md#Plan' set-property name Design
+ardent action run --digest DIGEST 'notes.md#Plan' set-property name Design
+```
+
+Check the source diff and the resulting node path, `notes.md#Design`. The notes show which assignments and stored values
+follow the heading, which entries will reattach at its new node path and which views and declarations need new
+references. Long values appear as counts. Approval covers their full contents. If two tag assignments would land on the
+same node, including a child supplied by a tag, resolve the conflict before renaming the heading.
+
+Discard the preview to cancel. Ask for a new preview if another editor changes a file the rename would replace or adds a
+reference to the old or new node path. This includes a restored reference that already has the destination's fingerprint
+and confirmed status. When an entry moves between views, approval covers both files, even if the destination file does
+not exist yet. This includes comments and references that follow the heading by fingerprint after an external rename. A
+change to the resulting children or assignments also requires a new preview. A reference to an unrelated list item in a
+separate view leaves approval valid.
+
+If a stored path has disappeared, Ardent checks other tracked files before it treats a fingerprint match as unique. The
+preview includes declaration references that follow the heading. If several nodes match, Ardent marks the chosen match
+as unconfirmed and keeps the previous path. View plugins check the proposed values using the backlink order after the
+move. If a plugin stores the first backlink's summary, the rename saves the new summary even when the entry has no
+direct link to the heading. The preview shows field changes alongside reference updates. If a backlink follows a heading
+you moved in another editor, the preview shows both the stored anchor and the new node path. This also applies when you
+rename a parent after moving or renaming one of its children outside Ardent.
+
+Ardent may read all tracked outlines when a stored view uses an enabled plugin or when an affected entry has an anchor
+or reference in another file. A missing local reference with no stored fingerprint needs only the local outline. If you
+remove a reference from a comment, the old record in `refs` does not follow the heading. If a stale record already
+points to the new node path, the preview includes its removal so the renamed heading has no false backlink.
+
+Adding an unrelated view leaves approval valid. Sync still reports a broken backlink summary. Fix it before renaming a
+heading if the rename changes that entry or reads its summary, even through another summary. An existing summary error
+on an unrelated entry can wait, even when both entries share a view. If another editor changes either entry in a file
+the rename will replace, preview again. A broken plugin manifest also blocks the rename when it protects an affected
+view.
+
+Ardent fills in missing entry IDs and creation times and checks that it can save and reopen each affected view. A rename
+checks duplicate IDs on entries it changes and on entries that supply the backlink summaries it reads. Unrelated
+duplicates wait for the next sync, even if they share a file with an affected entry.
+
+If a plugin reads backlinks, Ardent checks which entries supply them even when their saved references are missing or out
+of date. A heading you moved in another editor can change which backlink comes first. So can a link that a plugin adds
+to a field. Ardent uses the same outlines and matching rules as sync to find these entries. The preview includes the
+changes needed to save the resulting summary. If the stored summary is already correct, Ardent still moves entries
+needed to keep that order. A changed anchor fingerprint or an unrelated reference that needs repair in the same entry
+can wait for sync. Neither change alone makes Ardent rewrite the entry or its backlink providers.
+
+The preview identifies each entry that gets an ID, gains a creation time or changes position. It shows the file, anchor
+and original position (counting from 1), including entries that shift when a neighbor gets an ID. Saving a view rewrites
+its YAML and can remove comments.
+
+For a duplicate ID, review lists every entry that keeps the ID and each replacement. If several entries must stay as
+they are, Ardent warns that the conflict remains. Fix those entries before syncing again. Preview again if an owner
+appears, disappears, moves or changes its anchor.
+
+Preview again if a plugin changes which entries get IDs or creation times, or changes the order of backlinks. Repeating
+a preview with unchanged inputs gives the same entries the same IDs. The clock can advance between previews. Later steps
+in an approved plan use the IDs and creation times from the first step that supplied them.
+
+Ardent checks permissions, format ownership and preconditions again before writing. If an ignore rule hides a file a
+precondition reads, Ardent stops the rename. A change to a value used only by a rule can still pass that check. If a
+time condition makes the rule read a new input during the final checks, retry the edit so Ardent can verify that input.
+
+A direct property edit stays available even if the heading or an owner of a reference has errors. You can repair one
+property at a time, with or without preview. A command that requests the rename requires a valid target and valid owners
+of every entry and declaration it changes. Both paths can save an edit that introduces a new error. Check the error
+outline after saving.
+
+If the source changed but refresh failed, run `ardent sync` to finish the saved rename. Ardent saves the planned
+configuration and view contents in `.ardent/.pending-reorder.yaml` before writing the source. Sync verifies the complete
+plan and keeps the same declaration targets, entry IDs, creation times and order even if you have cleared the cache. If
+another editor changed a pending file, sync names the file and keeps both the edit and the recovery record. If the
+rename stopped before replacing the source, sync discards the plan and keeps later view edits. Finish recovery before
+switching to an older Ardent version.
+
+When a whole view moves to a new file, Ardent copies its permissions and extended metadata. If the metadata differs
+before Ardent removes the original, sync keeps both files and names them. Compare the files before retrying. To keep the
+original's metadata, move the new copy outside the project and run `ardent sync` again. Ardent recreates the destination
+from the saved plan and the original file.
+
+If Ardent stops while removing a view, run `ardent sync`. Sync checks the saved original in `.ardent/.workspace-moves/`
+before it resumes the rename. If another file now occupies the original path, sync keeps both files and reports the
+saved copy's location. Move the newer file aside, run sync again and compare your changes with the recovered view. Keep
+the private directory intact until recovery finishes.
+
+The recovery record can hold up to 64 MiB, including the contents of every file the rename replaces after saving the
+source. If the record exceeds that limit, Ardent stops before changing the source. A rejected rename leaves nothing for
+sync to finish.
 
 To reorder a permitted subtree, choose a direction and sibling together from `ardent action list --with-revision NODE`.
 For example, in the examples project, use the revision printed for the second item in `notes.md`:
@@ -1983,7 +2083,8 @@ in memory. Run `cargo run -p ardent-model --example ticket` to try it without an
 `ardent-format` verifies packages and runs components in Wasmtime. [`ardent-eval`](crates/ardent-eval/README.md)
 resolves typed properties, requirements and rules for the Inspector, sync and action checks. Its callers supply the
 outline, declarations and provider inputs for each revision. Run `cargo run -p ardent-eval --example evaluate_ticket` to
-see how a formula changes the ticket's priority.
+see how a formula changes the ticket's priority. `ardent-actions` checks project Markdown heading edits and authorizes
+each verified change once. The CLI owns file access, locks and recovery.
 
 `ardent-cli` builds the `ardent` binary. `ardent-tui` handles keyboard navigation and draws the browser. A separate
 guest workspace builds the release packages. See the

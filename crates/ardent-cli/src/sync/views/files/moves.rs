@@ -1,21 +1,22 @@
 //! A receipt survives cache deletion between destination publication and source removal.
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet, btree_map::Entry};
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use ardent_core::view::ViewEntry;
+use ardent_core::view::{ViewEntry, ViewFile};
 use ardent_core::{layout, structure, yaml};
 use ardent_format::MAX_SOURCE_BYTES;
 use serde::{Deserialize, Serialize};
 
-use super::{Files, Stored, parse_view, read_regular, serialize};
+use super::destination::Observation;
+use super::{Destination, Files, Stored, parse_view, read_regular, serialize};
 
 const RECEIPTS: &str = ".view-moves";
 const LEGACY: &str = "cache/view-move.yaml";
 
 #[derive(Deserialize, Serialize)]
-pub(super) struct Move {
+struct Move {
     schema: u32,
     source: PathBuf,
     destination: PathBuf,
@@ -38,6 +39,60 @@ impl Move {
             }
         }
         Ok(movement)
+    }
+
+    fn recorded_entry<'a>(&self, view: &'a ViewFile) -> io::Result<Option<&'a ViewEntry>> {
+        for entry in &view.entries {
+            if structure::content_hash(yaml::to_string(entry)?.as_bytes()) == self.entry {
+                return Ok(Some(entry));
+            }
+        }
+        Ok(None)
+    }
+
+    fn confirmed_copy<'a>(
+        &self,
+        source: &'a ViewFile,
+        target: &ViewFile,
+    ) -> io::Result<Option<&'a ViewEntry>> {
+        let conflict = |id: &str| {
+            io::Error::other(format!(
+                "Cannot finish moving entry {id}. Keep the intended copy in one view and run ardent sync."
+            ))
+        };
+        let original = self.recorded_entry(source)?;
+        let (entry, other) = if let Some(entry) = original {
+            (entry, target)
+        } else if let Some(entry) = self.recorded_entry(target)? {
+            (entry, source)
+        } else {
+            // The receipt has only a digest. If both copies changed, no shared ID is safe to reassign.
+            let ids: HashSet<_> = source
+                .entries
+                .iter()
+                .filter_map(|e| e.id.as_deref())
+                .collect();
+            if target
+                .entries
+                .iter()
+                .filter_map(|e| e.id.as_deref())
+                .any(|id| ids.contains(id))
+            {
+                return Err(io::Error::other(
+                    "Neither view contains the recorded version. Compare the two views and run ardent sync after resolving the conflict.",
+                ));
+            }
+            return Ok(None);
+        };
+        if let Some(id) = &entry.id
+            && other
+                .entries
+                .iter()
+                .any(|peer| peer.id == entry.id && peer != entry)
+        {
+            return Err(conflict(id));
+        }
+        Ok(original.filter(|entry| target.entries.contains(entry)))
     }
 
     fn record(&self, root: &Path) -> io::Result<PathBuf> {
@@ -122,64 +177,263 @@ pub(in crate::sync::views) fn move_whole_view(
     Ok(true)
 }
 
-pub(in crate::sync::views) fn move_entry(
+type Arrival = (PathBuf, ViewEntry);
+type Arrivals = BTreeMap<PathBuf, Vec<Arrival>>;
+
+#[derive(Default)]
+pub(in crate::sync::views) struct Batch {
+    arrivals: Arrivals,
+    merged: BTreeMap<PathBuf, ViewFile>,
+    remaining: BTreeMap<PathBuf, ViewFile>,
+}
+
+impl Batch {
+    // Independent sets can still finish if a different move encounters a conflict.
+    pub(in crate::sync::views) fn prepare(
+        files: &Files,
+        updates: &BTreeMap<PathBuf, ViewFile>,
+        mut arrivals: Arrivals,
+    ) -> io::Result<Vec<Self>> {
+        let mut neighbors = BTreeMap::<PathBuf, Vec<PathBuf>>::new();
+        for (destination, entries) in &arrivals {
+            for (source, _) in entries {
+                neighbors
+                    .entry(source.clone())
+                    .or_default()
+                    .push(destination.clone());
+                neighbors
+                    .entry(destination.clone())
+                    .or_default()
+                    .push(source.clone());
+            }
+        }
+        let mut groups = Vec::new();
+        while let Some(first) = neighbors.keys().next().cloned() {
+            let mut queue = vec![first];
+            let mut batch = Self::default();
+            while let Some(path) = queue.pop() {
+                if let Some(paths) = neighbors.remove(&path) {
+                    queue.extend(paths);
+                    if let Some(entries) = arrivals.remove(&path) {
+                        batch.arrivals.insert(path, entries);
+                    }
+                }
+            }
+            batch.resolve(files, updates)?;
+            groups.push(batch);
+        }
+        Ok(groups)
+    }
+
+    fn resolve(&mut self, files: &Files, updates: &BTreeMap<PathBuf, ViewFile>) -> io::Result<()> {
+        let current = |path: &Path| {
+            updates
+                .get(path)
+                .or_else(|| files.get(path).map(|stored| &stored.view))
+        };
+        let mut outgoing = BTreeMap::<&Path, Vec<&ViewEntry>>::new();
+        for (path, entries) in &self.arrivals {
+            let mut merged = current(path).cloned().unwrap_or_default();
+            for (source, entry) in entries {
+                outgoing.entry(source).or_default().push(entry);
+            }
+            super::merge_entries(
+                &mut merged,
+                entries.iter().map(|(_, entry)| entry.clone()).collect(),
+            );
+            self.merged.insert(path.clone(), merged);
+        }
+        for (source, entries) in outgoing {
+            let original = self
+                .merged
+                .get(source)
+                .or_else(|| current(source))
+                .ok_or_else(|| io::Error::other("missing source view"))?;
+            self.remaining
+                .insert(source.to_owned(), without_entries(original, &entries)?);
+        }
+        Ok(())
+    }
+
+    pub(in crate::sync::views) fn writes(&self) -> impl Iterator<Item = (&Path, &ViewFile)> {
+        self.merged
+            .iter()
+            .chain(&self.remaining)
+            .map(|(path, view)| (path.as_path(), view))
+    }
+
+    pub(in crate::sync::views) fn arrivals(
+        &self,
+    ) -> impl Iterator<Item = (&Path, Option<&ViewFile>, &[Arrival])> {
+        self.arrivals.iter().map(|(path, entries)| {
+            let intermediate = self
+                .remaining
+                .contains_key(path)
+                .then(|| &self.merged[path]);
+            (path.as_path(), intermediate, entries.as_slice())
+        })
+    }
+
+    pub(in crate::sync::views) fn publish(
+        self,
+        root: &Path,
+        files: &mut Files,
+        limit: usize,
+    ) -> io::Result<()> {
+        if self.arrivals.len() == 1
+            && self.remaining.len() == 1
+            && let Some((destination, entries)) = self.arrivals.first_key_value()
+            && let Some((source, _)) = self.remaining.first_key_value()
+            && move_whole_view(root, files, source, destination, entries.len())?
+        {
+            return Ok(());
+        }
+        // A file can be both a source and a destination. Save every arrival before removing originals.
+        let mut receipts = Vec::new();
+        let mut targets = BTreeMap::<&Path, HashSet<&Path>>::new();
+        for (destination, view) in self.merged {
+            let (path, entries) = self
+                .arrivals
+                .get_key_value(&destination)
+                .ok_or_else(|| io::Error::other("missing incoming entries"))?;
+            let (first, _) = entries
+                .first()
+                .ok_or_else(|| io::Error::other("empty move"))?;
+            let text = serialize(&view, limit)?;
+            parse_view(path, text.as_bytes())?;
+            let target = files.entry(destination).or_default();
+            target.check_revision(root, path)?;
+            for (source, entry) in entries {
+                targets.entry(source).or_default().insert(path);
+                let movement = Move {
+                    schema: 1,
+                    source: source.clone(),
+                    destination: path.clone(),
+                    entry: structure::content_hash(yaml::to_string(entry)?.as_bytes()),
+                };
+                receipts.push((movement.record(root)?, source.as_path(), path.as_path()));
+            }
+            target.publish(root, path, view, first, &text, &[])?;
+        }
+        for (source, remaining) in self.remaining {
+            let destinations = targets
+                .remove(source.as_path())
+                .ok_or_else(|| io::Error::other("missing move destinations"))?;
+            save_remaining(root, files, &source, remaining, destinations, limit)?;
+        }
+        // Each view can participate in many moves. Read its final bytes only once.
+        let mut published = BTreeMap::new();
+        for (receipt, source, destination) in receipts {
+            for path in [source, destination] {
+                if let Entry::Vacant(slot) = published.entry(path) {
+                    slot.insert(Observation::published(root, path, files)?);
+                }
+            }
+            remove_receipt(root, &receipt, &published[source], &published[destination])?;
+        }
+        layout::sync_dir(&root.join(RECEIPTS))
+    }
+}
+
+fn save_remaining<'a>(
+    root: &Path,
+    files: &mut Files,
+    source: &Path,
+    remaining: ViewFile,
+    destinations: impl IntoIterator<Item = &'a Path>,
+    limit: usize,
+) -> io::Result<()> {
+    let mut published = Vec::new();
+    for path in destinations {
+        let digest = files
+            .get(path)
+            .and_then(|stored| stored.digest.clone())
+            .ok_or_else(|| super::conflict(path))?;
+        published.push(Destination::revision(path, digest));
+    }
+    let text = serialize(&remaining, limit)?;
+    files
+        .get_mut(source)
+        .ok_or_else(|| io::Error::other("missing source view"))?
+        .publish(root, source, remaining, source, &text, &published)
+}
+
+#[cfg(test)]
+pub(super) fn move_entries(
     root: &Path,
     files: &mut Files,
     source: &Path,
     destination: &Path,
-    entry: &ViewEntry,
+    entries: &[&ViewEntry],
 ) -> io::Result<()> {
-    move_with_limit(root, files, source, destination, entry, MAX_SOURCE_BYTES)
+    move_with_limit(root, files, source, destination, entries, MAX_SOURCE_BYTES)
 }
 
+#[cfg(test)]
 pub(super) fn move_with_limit(
     root: &Path,
     files: &mut Files,
     source: &Path,
     destination: &Path,
-    entry: &ViewEntry,
+    entries: &[&ViewEntry],
     limit: usize,
 ) -> io::Result<()> {
-    let movement = Move {
-        schema: 1,
-        source: source.to_owned(),
-        destination: destination.to_owned(),
-        entry: structure::content_hash(yaml::to_string(entry)?.as_bytes()),
-    };
-    let target = files.entry(destination.to_owned()).or_default();
-    let mut view = target.view.clone();
-    view.insert_by_id(entry.clone());
-    let text = serialize(&view, limit)?;
-    target.check_revision(root, destination)?;
-    let receipt = movement.record(root)?;
-    target.publish(root, destination, view, source, &text, || Ok(()))?;
-    target.check_revision(root, destination)?;
-    remove_entry(root, files, source, entry)?;
-    remove_receipt(root, &receipt)
+    let arrivals = [(
+        destination.to_owned(),
+        entries
+            .iter()
+            .map(|&entry| (source.to_owned(), entry.clone()))
+            .collect(),
+    )]
+    .into();
+    for batch in Batch::prepare(files, &BTreeMap::new(), arrivals)? {
+        batch.publish(root, files, limit)?;
+    }
+    Ok(())
 }
 
-fn remove_entry(
+fn without_entries(original: &ViewFile, entries: &[&ViewEntry]) -> io::Result<ViewFile> {
+    let mut pending: BTreeMap<_, _> = entries.iter().map(|&entry| (&entry.id, entry)).collect();
+    let mut view = original.clone();
+    view.entries.retain(|entry| {
+        if pending.get(&entry.id) == Some(&entry) {
+            pending.remove(&entry.id);
+            return false;
+        }
+        true
+    });
+    if !pending.is_empty() {
+        return Err(io::Error::other("source entry changed during move"));
+    }
+    Ok(view)
+}
+
+#[cfg(test)]
+type CleanupHook = Box<dyn FnOnce() -> io::Result<()>>;
+
+#[cfg(test)]
+thread_local! {
+    static BEFORE_CLEAR: std::cell::Cell<Option<CleanupHook>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(super) fn before_clear(hook: impl FnOnce() -> io::Result<()> + 'static) {
+    BEFORE_CLEAR.set(Some(Box::new(hook)));
+}
+
+fn remove_receipt(
     root: &Path,
-    files: &mut Files,
-    source: &Path,
-    entry: &ViewEntry,
+    receipt: &Path,
+    source: &Observation<'_>,
+    destination: &Observation<'_>,
 ) -> io::Result<()> {
-    let stored = files
-        .get_mut(source)
-        .ok_or_else(|| io::Error::other("source view is missing"))?;
-    let mut view = stored.view.clone();
-    let index = view
-        .entries
-        .iter()
-        .position(|e| e == entry)
-        .ok_or_else(|| io::Error::other("source entry changed during move"))?;
-    view.entries.remove(index);
-    stored.save(root, source, view)
-}
-
-fn remove_receipt(root: &Path, receipt: &Path) -> io::Result<()> {
-    fs::remove_file(root.join(receipt))?;
-    layout::sync_dir(&root.join(RECEIPTS))
+    #[cfg(test)]
+    if let Some(hook) = BEFORE_CLEAR.take() {
+        hook()?;
+    }
+    source.recheck(root)?;
+    destination.recheck(root)?;
+    fs::remove_file(root.join(receipt))
 }
 
 fn legacy_move(root: &Path) -> io::Result<Option<Move>> {
@@ -250,7 +504,7 @@ pub(in crate::sync::views) fn recover(
             blocked.extend([movement.source, movement.destination]);
             return Ok(());
         }
-        let result = recover_one(root, &movement).and_then(|()| remove_receipt(root, path));
+        let result = recover_one(root, path, &movement);
         if let Err(err) = result {
             errors.push(format!(
                 "move from {} to {}: {err}",
@@ -273,44 +527,109 @@ pub(in crate::sync::views) fn recover(
     Ok(blocked)
 }
 
-fn recover_one(root: &Path, movement: &Move) -> io::Result<()> {
-    let mut files = Files::new();
-    for path in [&movement.source, &movement.destination] {
-        match read_regular(root, path) {
-            Ok(bytes) => {
-                files.insert(
-                    path.clone(),
-                    Stored {
-                        view: parse_view(path, &bytes)?,
-                        digest: Some(structure::content_hash(&bytes)),
-                    },
-                );
-            }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-            Err(err) => return Err(err),
-        }
+fn load_endpoint<'a>(
+    root: &Path,
+    path: &'a Path,
+    files: &mut Files,
+) -> io::Result<Observation<'a>> {
+    let (observed, bytes) = Observation::read(root, path)?;
+    if let Some(bytes) = bytes {
+        files.insert(
+            path.to_owned(),
+            Stored {
+                view: parse_view(path, &bytes)?,
+                digest: Some(structure::content_hash(&bytes)),
+            },
+        );
     }
-    finish(root, &mut files, movement)
+    Ok(observed)
 }
 
-pub(super) fn finish(root: &Path, files: &mut Files, pending: &Move) -> io::Result<()> {
-    if pending.source != pending.destination
-        && let (Some(source), Some(target)) =
-            (files.get(&pending.source), files.get(&pending.destination))
-    {
-        target.check_revision(root, &pending.destination)?;
-        if same_file::is_same_file(root.join(&pending.source), root.join(&pending.destination))? {
-            return Ok(());
-        }
-        for entry in &source.view.entries {
-            if structure::content_hash(yaml::to_string(entry)?.as_bytes()) == pending.entry
-                && target.view.entries.contains(entry)
-            {
-                let entry = entry.clone();
-                remove_entry(root, files, &pending.source, &entry)?;
-                break;
-            }
-        }
+fn recover_one(root: &Path, receipt: &Path, movement: &Move) -> io::Result<()> {
+    let mut files = Files::new();
+    let mut source = load_endpoint(root, &movement.source, &mut files)?;
+    let destination = load_endpoint(root, &movement.destination, &mut files)?;
+    if let Some(next) = movement.remaining(root, &files)? {
+        save_remaining(
+            root,
+            &mut files,
+            &movement.source,
+            next,
+            [movement.destination.as_path()],
+            MAX_SOURCE_BYTES,
+        )?;
+        source = Observation::published(root, &movement.source, &files)?;
     }
-    Ok(())
+    remove_receipt(root, receipt, &source, &destination)?;
+    layout::sync_dir(&root.join(RECEIPTS))
+}
+
+impl Move {
+    fn remaining(&self, root: &Path, files: &Files) -> io::Result<Option<ViewFile>> {
+        let (Some(source), Some(target)) = (files.get(&self.source), files.get(&self.destination))
+        else {
+            return Ok(None);
+        };
+        if self.source == self.destination
+            || same_file::is_same_file(root.join(&self.source), root.join(&self.destination))?
+        {
+            return Ok(None);
+        }
+        self.confirmed_copy(&source.view, &target.view)?
+            .map(|entry| without_entries(&source.view, &[entry]))
+            .transpose()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sync::views::files::tests::{DESTINATION, ENTRY, SOURCE};
+
+    #[test]
+    fn ambiguous_move_never_blames_another_receipt_in_either_order() -> io::Result<()> {
+        for conflicted_first in [true, false] {
+            let dir = tempfile::tempdir()?;
+            let root = dir.path();
+            let source = Path::new(SOURCE);
+            let mut view = parse_view(source, ENTRY.as_bytes())?;
+            let mut second = view.entries[0].clone();
+            second.id = Some("9n2m9qx7td".into());
+            view.entries.push(second);
+            let record = |entry: &ViewEntry| -> io::Result<_> {
+                let movement = Move {
+                    schema: 1,
+                    source: SOURCE.into(),
+                    destination: DESTINATION.into(),
+                    entry: structure::content_hash(yaml::to_string(entry)?.as_bytes()),
+                };
+                Ok((movement.record(root)?, movement))
+            };
+            let clean = record(&view.entries[0])?;
+            let changed = record(&view.entries[1])?;
+            for (path, date) in [(SOURCE, "2027-01-01"), (DESTINATION, "2028-01-01")] {
+                view.entries[1].created = Some(format!("{date}T00:00:00Z"));
+                layout::write_atomic(root, path, yaml::to_string(&view)?.as_bytes())?;
+            }
+            let order = if conflicted_first {
+                [&changed, &clean]
+            } else {
+                [&clean, &changed]
+            };
+            for (path, movement) in order {
+                let result = recover_one(root, path, movement);
+                if path == &changed.0 {
+                    let error = result.expect_err("neither version matches");
+                    assert!(!error.to_string().contains("4k2m9qx7tb"), "{error}");
+                    assert!(error.to_string().contains("Neither view"), "{error}");
+                } else {
+                    result?;
+                }
+            }
+            assert!(root.join(changed.0).exists() && !root.join(clean.0).exists());
+            assert!(!fs::read_to_string(root.join(SOURCE))?.contains("4k2m9qx7tb"));
+            assert!(fs::read_to_string(root.join(DESTINATION))?.contains("4k2m9qx7tb"));
+        }
+        Ok(())
+    }
 }

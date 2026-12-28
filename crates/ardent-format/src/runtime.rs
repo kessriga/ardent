@@ -1,6 +1,6 @@
 //! A typed component instance belongs to one format and survives successful scans and guest-reported errors.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use ardent_core::commands::CommandError;
@@ -98,6 +98,7 @@ struct HostState {
     map_error: Option<computed::CelError>,
     limits: StoreLimits,
     view: Arc<view::ViewHost>,
+    backlink_reads: BTreeSet<String>,
 }
 
 pub(crate) struct Runtime {
@@ -163,6 +164,7 @@ fn limited_store(engine: &Engine) -> wasmtime::Result<Store<HostState>> {
             reviewed: None,
             limits,
             view: Arc::default(),
+            backlink_reads: BTreeSet::new(),
             values: Default::default(),
             node_functions: None,
             map_budget: Default::default(),

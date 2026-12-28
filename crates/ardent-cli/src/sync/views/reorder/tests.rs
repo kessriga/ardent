@@ -4,9 +4,14 @@ use std::io;
 use std::path::Path;
 
 use ardent_core::view::{DeletedSubtree, FieldValue, Status};
-use ardent_core::{config, layout::ARDENT_DIR};
+use ardent_core::{
+    config,
+    layout::{self, ARDENT_DIR},
+    structure, yaml,
+};
+use ardent_format::MAX_SOURCE_BYTES;
 
-use super::{RECORD, Target, parse, recover, require_settled, stage};
+use super::{Heading, RECORD, Receipt, Target, files, parse, recover, require_settled, stage};
 
 const SOURCE: &str = "notes.md";
 const VIEW: &str = "views/notes.md/deadlines.yaml";
@@ -64,7 +69,7 @@ fn interrupted_change(
             OLD,
             after,
             change,
-            (&BTreeMap::new(), &Default::default()),
+            (&BTreeMap::new(), &Default::default(), None),
             (&target, replacement.as_ref())
         )?
         .is_some()
@@ -114,7 +119,7 @@ fn recover_fixed_strings_from_the_journal_after_declarations_change() -> io::Res
             OLD,
             NEW,
             (&paths, None),
-            (&BTreeMap::new(), &project.tag_definitions),
+            (&BTreeMap::new(), &project.tag_definitions, None),
             (&target, Some(&replacement)),
         )?
         .expect("affected tag view");
@@ -196,6 +201,32 @@ fn recover_the_reviewed_swap_and_its_incoming_reference_once() -> io::Result<()>
     recover(root)?;
     recover(root)?;
     assert_swapped(root)
+}
+
+#[test]
+fn replay_distinguishes_cached_links_from_authored_links() -> io::Result<()> {
+    let dir = interrupted(NEW, Interruption::AfterPublication)?;
+    let metadata = dir.path().join(ARDENT_DIR);
+    let record = fs::read_to_string(metadata.join(RECORD))?;
+    let receipt: Receipt = yaml::read(&record, 1).map_err(io::Error::other)?;
+    let mut original = parse(&fs::read(metadata.join(VIEW))?)?;
+    let entry = &mut original.entries[0];
+    entry.refs.push(entry.anchor.link.clone());
+    let input = files::serialize(&original, MAX_SOURCE_BYTES)?;
+    let mut heading = original.clone();
+    assert!(heading.remap_heading(&receipt.paths, None));
+    assert!(heading.entries[0].refs.is_empty());
+    assert!(original.remap_node_paths(&receipt.paths));
+    assert_eq!(original.entries[0].refs[0].path, TWO);
+    for view in [heading, original] {
+        let expected = files::serialize(&view, MAX_SOURCE_BYTES)?;
+        let digest = structure::content_hash(expected.as_bytes());
+        assert_eq!(
+            receipt.remap_view(&metadata, Path::new(VIEW), input.as_bytes(), &digest)?,
+            expected
+        );
+    }
+    Ok(())
 }
 
 #[test]
@@ -285,6 +316,47 @@ fn failed_directory_flush_after_identical_swap_keeps_the_committed_receipt() -> 
 }
 
 #[test]
+fn replay_keeps_the_heading_receipt_until_the_surviving_parent_is_flushed() -> io::Result<()> {
+    const DESTINATION: &str = "views/other.md/deadlines.yaml";
+    let dir = interrupted(NEW, Interruption::AfterPublication)?;
+    let root = dir.path();
+    let metadata = root.join(ARDENT_DIR);
+    let record = metadata.join(RECORD);
+    let mut receipt: Receipt =
+        yaml::read(&fs::read_to_string(&record)?, 1).map_err(io::Error::other)?;
+    let text = fs::read_to_string(metadata.join(VIEW))?;
+    let hash = structure::content_hash(text.as_bytes());
+    receipt.views.clear();
+    receipt.config = None;
+    receipt.fixed_string_fields = None;
+    receipt.heading = Some(Heading::Previous(serde_json::from_value(
+        serde_json::json!({
+            (VIEW): {"before": hash, "after": null, "destinations": [DESTINATION]},
+            (DESTINATION): {"before": null, "after": {"hash": hash, "text": text}, "donor": VIEW}
+        }),
+    )?));
+    let saved = yaml::to_string(&receipt)?;
+    fs::write(&record, &saved)?;
+    fs::rename(metadata.join(VIEW), metadata.join(DESTINATION))?;
+    fs::remove_dir(metadata.join("views/notes.md"))?;
+    let error = receipt
+        .finish_with(root, |parent| {
+            if parent.join("other.md/links.yaml").exists() {
+                return Err(io::Error::other("flush failed"));
+            }
+            layout::sync_dir(parent)
+        })
+        .expect_err("failed flush must block completion");
+    assert!(error.to_string().contains("flush failed"), "{error}");
+    assert_eq!(fs::read_to_string(&record)?, saved);
+    recover(root)?;
+    assert!(!record.exists());
+    assert!(!metadata.join(VIEW).exists());
+    assert_eq!(fs::read_to_string(metadata.join(DESTINATION))?, text);
+    Ok(())
+}
+
+#[test]
 fn recovery_before_source_publication_preserves_views() -> io::Result<()> {
     let dir = interrupted(NEW, Interruption::BeforePublication)?;
     let root = dir.path();
@@ -348,5 +420,61 @@ fn an_external_in_place_edit_cannot_commit_a_staged_reorder() -> io::Result<()> 
     assert!(recover(root).is_err());
     assert_eq!(fs::read(root.join(ARDENT_DIR).join(VIEW))?, before);
     assert!(require_settled(root).is_err());
+    Ok(())
+}
+
+#[test]
+fn projected_views_must_fit_the_writer_and_the_reader() -> io::Result<()> {
+    use crate::sync::views::{Candidate, ViewPlan};
+    use ardent_core::view::ViewFile;
+    let mut view = parse(b"schema: 1\nentries:\n- anchor: {path: 'notes.md#Design', fingerprint: '2bc74ace523e7329', status: confirmed}\n  fields: {note: 'Plan note'}\n")?;
+    let incomplete = view.clone();
+    view.entries[0].id = Some("5k2m9qx7tb".into());
+    view.entries[0].created = Some("2026-11-29T08:00:00Z".into());
+    let size = files::serialize(&view, MAX_SOURCE_BYTES)?.len();
+    let prepare = |view: ViewFile| {
+        let mut all = files::Files::new();
+        let original = &mut all.entry(VIEW.into()).or_default().view;
+        original.clone_from(&view);
+        original.entries[0].anchor.link.status = Status::Orphan;
+        let entries = view
+            .entries
+            .into_iter()
+            .enumerate()
+            .map(|(i, entry)| Candidate {
+                entry,
+                resolved_fields: None,
+                destination: if i == 0 { VIEW.into() } else { INCOMING.into() },
+                valid: true,
+            })
+            .collect();
+        ViewPlan::from_candidates(&all, vec![(VIEW.into(), entries)])
+    };
+    let check = |view, limit| prepare(view)?.checked_results(limit).map(|_| ());
+    let plan = prepare(incomplete)?;
+    let results = plan.checked_results(MAX_SOURCE_BYTES)?;
+    let generated = results[Path::new(VIEW)].view;
+    assert!(generated.entries[0].id.is_some() && generated.entries[0].created.is_some());
+    let generated_size = results[Path::new(VIEW)].text.len();
+    assert_eq!(parse(results[Path::new(VIEW)].text.as_bytes())?, *generated);
+    plan.checked_results(generated_size)?;
+    assert!(plan.checked_results(generated_size - 1).is_err());
+    let mut before_move = view.clone();
+    let mut second = view.entries[0].clone();
+    second.id = Some("6k2m9qx7tb".into());
+    before_move.entries.push(second);
+    let error = check(before_move, size)
+        .expect_err("the two final views fit separately but the intermediate source is too large");
+    assert!(error.to_string().contains("exceeds"), "{error}");
+    check(view.clone(), size + 1)?;
+    check(view.clone(), size)?;
+    let error = check(view.clone(), size - 1).expect_err("one byte over");
+    assert!(error.to_string().contains("stored view exceeds"), "{error}");
+    view.entries[0].fields.insert(
+        "note".into(),
+        FieldValue::Texts(vec![String::from("a"); 250_001]),
+    );
+    let error = check(view, MAX_SOURCE_BYTES).expect_err("too many YAML nodes");
+    assert!(error.to_string().contains("budget breached"), "{error}");
     Ok(())
 }

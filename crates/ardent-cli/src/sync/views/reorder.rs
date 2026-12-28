@@ -10,6 +10,9 @@ use ardent_format::MAX_SOURCE_BYTES;
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
+use super::files::conflict;
+use super::reconcile::Publication;
+use super::transfer::{Projection, Rewritten};
 use super::{files, parse, parse_view, read_regular, tags};
 use crate::staging::Stage;
 use crate::sync::settings;
@@ -18,6 +21,9 @@ use crate::sync::{actions, config_references, source, source_insertion};
 use ardent_core::tags::TagDefinitions;
 use ardent_core::view::ViewFile;
 
+mod effects;
+mod project;
+pub(in crate::sync) use effects::{Document, Effects};
 pub(in crate::sync) mod property;
 
 const RECORD: &str = ".pending-reorder.yaml";
@@ -49,6 +55,28 @@ pub(in crate::sync) struct Receipt {
     )]
     fixed_string_fields: Option<BTreeSet<String>>,
     views: BTreeMap<PathBuf, Revisions<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    heading: Option<Heading>,
+    #[serde(skip)]
+    record_digest: Option<String>,
+}
+
+#[derive(Deserialize, PartialEq, Serialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Heading {
+    Checked {
+        checksum: String,
+        replacements: Publication,
+    },
+    Previous(Publication),
+}
+
+impl Heading {
+    fn plan(&self) -> &Publication {
+        match self {
+            Self::Checked { replacements, .. } | Self::Previous(replacements) => replacements,
+        }
+    }
 }
 
 /// Apply a verified change of node paths once to each original document.
@@ -90,6 +118,7 @@ impl<'a> Relocation<'a> {
 }
 
 pub(in crate::sync) fn require_settled(root: &Path) -> io::Result<()> {
+    files::removal::require_settled(&root.join(ARDENT_DIR))?;
     match fs::symlink_metadata(root.join(ARDENT_DIR).join(RECORD)) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(err) => Err(err),
@@ -105,80 +134,77 @@ pub(in crate::sync) fn stage(
     original: &[u8],
     candidate: &[u8],
     (paths, deleted): (&BTreeMap<String, String>, Option<&DeletedSubtree>),
-    (approved, definitions): (&actions::TagRevisions, &TagDefinitions),
+    (approved, definitions, prepared): (&actions::TagRevisions, &TagDefinitions, Option<&Effects>),
     (target, replacement): (&Target<'_>, Option<&Replacement>),
 ) -> io::Result<Option<Receipt>> {
-    if paths.is_empty() && deleted.is_none() {
+    if paths.is_empty() && deleted.is_none() && (prepared.is_none() || original == candidate) {
         return Ok(None);
     }
     let dir = root.join(ARDENT_DIR);
-    let mut errors = Vec::new();
-    let (all, unreadable) = files::discover(&dir, Default::default(), &mut errors)?;
-    if !unreadable.is_empty() {
-        return Err(io::Error::other(format!(
-            "Cannot check saved references: {}",
-            errors.join(", ")
-        )));
-    }
-    let mut views = BTreeMap::new();
-    let mut used = BTreeSet::new();
-    let relocation = Relocation::new(paths, deleted, definitions);
-    let mut recorded_strings = None;
-    for (path, mut stored) in all {
-        let project = tags::is_tag_file(&path).then_some(&relocation.literals);
-        if let Some(deleted) = deleted {
-            for entry in &stored.view.entries {
-                entry.visit_node_paths(project, |p| {
-                    if deleted.fingerprints.contains_key(p) {
-                        used.insert(p.to_owned());
-                    }
-                });
-            }
+    let fresh;
+    let effects = match prepared {
+        Some(effects) => effects,
+        None => {
+            fresh = Relocation::new(paths, deleted, definitions).prepare(
+                &dir,
+                &Rewritten::default(),
+                None,
+            )?;
+            &fresh
         }
-        if !relocation.view(&path, &mut stored.view) {
+    };
+    for (path, before) in effects.reconciliation.files() {
+        if approved
+            .get(path)
+            .is_some_and(|expected| expected != before)
+        {
+            return Err(conflict(path));
+        }
+    }
+    let heading = prepared.map(|effects| effects.reconciliation.publication());
+    let mut views = BTreeMap::new();
+    let mut config = None;
+    for (path, encoded) in &effects.writes {
+        let original = read_regular(&dir, path).map_err(|error| files::at_path(path, error))?;
+        let before = structure::content_hash(&original);
+        if effects.original.get(path) != Some(&before)
+            || approved
+                .get(path)
+                .is_some_and(|expected| expected.as_ref() != Some(&before))
+        {
+            return Err(conflict(path));
+        }
+        if heading.is_some() {
             continue;
         }
-        if let Some(project_fields) = project {
-            recorded_strings.get_or_insert_with(BTreeSet::new).extend(
-                stored
-                    .view
-                    .entries
-                    .iter()
-                    .flat_map(|entry| entry.fields.keys())
-                    .filter(|key| project_fields.contains(*key))
-                    .cloned(),
-            );
+        Target::open(&dir, path, &original)?.stage(encoded.as_bytes())?;
+        let revisions = Revisions {
+            before,
+            after: structure::content_hash(encoded.as_bytes()),
+        };
+        if path == Path::new(config::FILE_NAME) {
+            config = Some(revisions);
+        } else {
+            views.insert(path.clone(), revisions);
         }
-        let encoded = files::serialize(&stored.view, MAX_SOURCE_BYTES)?;
-        parse(encoded.as_bytes())?;
-        let original_view = read_regular(&dir, &path)?;
-        let before = structure::content_hash(&original_view);
-        if Some(&before) != stored.digest.as_ref()
-            || approved
-                .get(&path)
-                .is_some_and(|expected| expected != &stored.digest)
-        {
-            return Err(conflict(&path));
-        }
-        let view_target = Target::open(&dir, &path, &original_view)?;
-        view_target.stage(encoded.as_bytes())?;
-        let after = structure::content_hash(encoded.as_bytes());
-        views.insert(path, Revisions { before, after });
     }
-    let config = stage_config(&dir, &relocation, &mut used)?;
-    if views.is_empty() && config.is_none() {
+    let no_replacements =
+        views.is_empty() && config.is_none() && heading.is_none_or(Publication::is_empty);
+    if no_replacements && effects.reconciliation.files().is_empty() {
         return Ok(None);
     }
-    if files::pending_endpoints(&dir)?
-        .iter()
-        .any(|path| views.contains_key(path))
-    {
+    if files::pending_endpoints(&dir)?.iter().any(|path| {
+        effects.writes.contains_key(path) || effects.reconciliation.files().contains_key(path)
+    }) {
         return Err(io::Error::other(
             "Run ardent sync to finish the pending view move before reordering.",
         ));
     }
+    if no_replacements {
+        return Ok(None);
+    }
     let before = target.identity()?;
-    let receipt = Receipt {
+    let mut receipt = Receipt {
         schema: 1,
         identities: Some(Revisions {
             before,
@@ -193,8 +219,10 @@ pub(in crate::sync) fn stage(
         deleted: deleted.map(|original| DeletedSubtree {
             root: original.root.clone(),
             id: original.id.clone(),
-            fingerprints: used
-                .into_iter()
+            fingerprints: effects
+                .used
+                .iter()
+                .cloned()
                 .filter_map(|path| {
                     let fingerprint = original.fingerprints.get(&path)?.clone();
                     Some((path, fingerprint))
@@ -202,15 +230,39 @@ pub(in crate::sync) fn stage(
                 .collect(),
         }),
         config,
-        fixed_string_fields: recorded_strings,
+        fixed_string_fields: if heading.is_none() {
+            effects.recorded_strings.clone()
+        } else {
+            None
+        },
         views,
+        heading: None,
+        record_digest: None,
     };
-    receipt.validate()?;
+    if let Some(plan) = heading {
+        receipt.heading = Some(Heading::Checked {
+            checksum: receipt.checksum(plan)?,
+            replacements: plan.clone(),
+        });
+    }
     let encoded = yaml::to_string(&receipt)?;
     if encoded.len() > MAX_SOURCE_BYTES {
         return Err(io::Error::other(
             "The reorder recovery record exceeds the size limit",
         ));
+    }
+    if let Some(publication) = heading {
+        let saved = read_receipt(&encoded)?;
+        if !matches!(saved, Pending::Source(saved) if saved.heading == receipt.heading && saved.validate().is_ok())
+        {
+            return Err(io::Error::other(
+                "Cannot preserve the reviewed heading replacements",
+            ));
+        }
+        publication.validate(&dir)?;
+        publication.preflight(&dir)?;
+    } else {
+        receipt.validate()?;
     }
     let private = Stage::new(&layout::create_dir(&dir, "cache/tmp")?)?;
     let mut record = NamedTempFile::new_in(private.path())?;
@@ -224,45 +276,35 @@ pub(in crate::sync) fn stage(
         .map_err(|e| e.error)?;
     // For different source bytes, make recovery durable before allowing source replacement.
     // For identical bytes the rename already committed the move, so finish reports a flush error as committed.
-    if original != candidate {
-        layout::sync_dir(&dir)?;
+    if original != candidate
+        && let Err(error) = layout::sync_dir(&dir)
+    {
+        receipt.discard(root)?;
+        return Err(error);
+    }
+    if receipt.heading.is_some() {
+        receipt.record_digest = Some(structure::content_hash(encoded.as_bytes()));
     }
     Ok(Some(receipt))
 }
 
-fn stage_config(
-    dir: &Path,
-    relocation: &Relocation<'_>,
-    used: &mut BTreeSet<String>,
-) -> io::Result<Option<Revisions<String>>> {
-    let path = Path::new(config::FILE_NAME);
-    let bytes = read_regular(dir, path)?;
-    let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
-    let Some(updated) = relocation.config(text)? else {
-        return Ok(None);
-    };
-    if let Some(deleted) = relocation.deleted {
-        used.extend(
-            config_references::yaml::paths(text)?
-                .into_iter()
-                .filter(|path| deleted.fingerprints.contains_key(path)),
-        );
-    }
-    Target::open(dir, path, &bytes)?.stage(updated.as_bytes())?;
-    Ok(Some(Revisions {
-        before: structure::content_hash(&bytes),
-        after: structure::content_hash(updated.as_bytes()),
-    }))
-}
-
-fn conflict(path: &Path) -> io::Error {
-    io::Error::other(format!(
-        "Cannot reconcile reorder at {}. The external edit is preserved.",
-        path.display()
-    ))
-}
-
 impl Receipt {
+    fn checksum(&self, plan: &Publication) -> io::Result<String> {
+        let mut digest = blake3::Hasher::new();
+        serde_json::to_writer(
+            &mut digest,
+            &(
+                &self.schema,
+                &self.file,
+                &self.source,
+                &self.identities,
+                &self.paths,
+                plan,
+            ),
+        )?;
+        Ok(digest.finalize().to_hex().to_string())
+    }
+
     fn validate(&self) -> io::Result<()> {
         let normal = |path: &Path| {
             path.components()
@@ -285,8 +327,16 @@ impl Receipt {
             })
             || self.file.is_empty()
             || !normal(Path::new(&self.file))
-            || (self.paths.is_empty() && self.deleted.is_none())
-            || (self.views.is_empty() && self.config.is_none())
+            || (self.paths.is_empty() && self.deleted.is_none() && self.heading.is_none())
+            || (self.views.is_empty() && self.config.is_none() && self.heading.is_none())
+            || self.heading.as_ref().is_some_and(|heading| {
+                heading.plan().is_empty()
+                    || self.identities.is_none()
+                    || self.deleted.is_some()
+                    || self.config.is_some()
+                    || !self.views.is_empty()
+                    || self.fixed_string_fields.is_some()
+            })
             || destinations.len() != self.paths.len()
             || self.paths.iter().any(|(old, new)| {
                 old == new
@@ -302,6 +352,16 @@ impl Receipt {
             })
         {
             return Err(io::Error::other("Invalid saved reorder record"));
+        }
+        if let Some(Heading::Checked {
+            checksum,
+            replacements,
+        }) = &self.heading
+            && *checksum != self.checksum(replacements)?
+        {
+            return Err(io::Error::other(format!(
+                "{RECORD}: incomplete or damaged heading plan"
+            )));
         }
         Ok(())
     }
@@ -335,7 +395,18 @@ impl Receipt {
         Ok(Some(text))
     }
 
+    fn check_record(&self, dir: &Path) -> io::Result<()> {
+        if let Some(expected) = &self.record_digest {
+            files::check_revision(dir, Path::new(RECORD), Some(expected))?;
+        }
+        Ok(())
+    }
+
     pub(in crate::sync) fn check_original_files(&self, dir: &Path) -> io::Result<()> {
+        self.check_record(dir)?;
+        if let Some(heading) = &self.heading {
+            return heading.plan().originals(dir);
+        }
         for (path, rev) in self.files() {
             let bytes = read_regular(dir, path)
                 .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;
@@ -370,11 +441,11 @@ impl Receipt {
     fn finish_with(
         &self,
         root: &Path,
-        sync_record_directory: impl FnOnce(&Path) -> io::Result<()>,
+        sync_directory: impl Fn(&Path) -> io::Result<()>,
     ) -> io::Result<()> {
         let dir = root.join(ARDENT_DIR);
         if self.source.before == self.source.after {
-            sync_record_directory(&dir)?;
+            sync_directory(&dir)?;
         }
         let (identity, digest) = self.current_source(root)?;
         if !self.is_published_source(identity, &digest) {
@@ -382,6 +453,10 @@ impl Receipt {
         }
         if let Some(parent) = root.join(&self.file).parent() {
             layout::sync_dir(parent)?;
+        }
+        if let Some(heading) = &self.heading {
+            self.check_record(&dir)?;
+            heading.plan().publish(&dir, &sync_directory, |_| Ok(()))?;
         }
         for (path, rev) in self.files() {
             let bytes = read_regular(&dir, path)
@@ -413,6 +488,15 @@ impl Receipt {
     fn remap_view(&self, dir: &Path, path: &Path, bytes: &[u8], after: &str) -> io::Result<String> {
         let remap = |fields| {
             let mut view = parse_view(path, bytes)?;
+            // The receipt hash distinguishes heading edits from older writes that moved every cached link.
+            if self.deleted.is_none() && view.remap_heading(&self.paths, fields) {
+                if let Ok(text) = files::serialize(&view, MAX_SOURCE_BYTES)
+                    && structure::content_hash(text.as_bytes()) == after
+                {
+                    return Ok(text);
+                }
+                view = parse_view(path, bytes)?;
+            }
             view.remap_after_deletion(&self.paths, self.deleted.as_ref(), fields);
             files::serialize(&view, MAX_SOURCE_BYTES)
         };
@@ -447,32 +531,45 @@ impl Receipt {
 
     pub(in crate::sync) fn discard(&self, root: &Path) -> io::Result<()> {
         let dir = root.join(ARDENT_DIR);
+        self.check_record(&dir)?;
         fs::remove_file(dir.join(RECORD))?;
         layout::sync_dir(&dir)
     }
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Pending {
+    Source(Box<Receipt>),
+    Property(property::Receipt),
+}
+
+fn read_receipt(text: &str) -> io::Result<Pending> {
+    yaml::read(text, 1).map_err(io::Error::other)
+}
+
 pub(in crate::sync) fn recover(root: &Path) -> io::Result<()> {
     let dir = root.join(ARDENT_DIR);
+    files::removal::recover(&dir)?;
     let bytes = match read_regular(&dir, Path::new(RECORD)) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
         result => result?,
     };
     let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Pending {
-        Source(Box<Receipt>),
-        Property(property::Receipt),
-    }
-    let receipt = match yaml::read(text, 1).map_err(io::Error::other)? {
+    let mut receipt = match read_receipt(text)? {
         Pending::Source(receipt) => receipt,
         Pending::Property(receipt) => return receipt.recover(&dir, text),
     };
     receipt.validate()?;
+    if receipt.heading.is_some() {
+        receipt.record_digest = Some(structure::content_hash(&bytes));
+    }
     let (identity, current) = receipt.current_source(root)?;
     // For byte-identical siblings the durable record itself commits the reviewed permutation.
     if receipt.is_published_source(identity, &current) {
+        if let Some(heading) = &receipt.heading {
+            heading.plan().validate(&dir)?;
+        }
         return receipt.finish(root);
     }
     if current != receipt.source.before
@@ -482,6 +579,10 @@ pub(in crate::sync) fn recover(root: &Path) -> io::Result<()> {
             .is_some_and(|ids| ids.before != identity)
     {
         return Err(conflict(Path::new(&receipt.file)));
+    }
+    // Heading publication starts with the source exchange. Until then no view is ours to restore.
+    if receipt.heading.is_some() {
+        return receipt.discard(root);
     }
     receipt.check_original_files(&dir)?;
     // A creation may have staged additions against the remapped tag view.

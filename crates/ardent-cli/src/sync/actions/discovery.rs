@@ -3,24 +3,26 @@ use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 
 use ardent_core::actions::DraftProperty;
 use ardent_core::config::{self, Config};
 use ardent_core::layout::{self, ARDENT_DIR};
+use ardent_core::outline::Outline;
 use ardent_core::structure;
 use ardent_core::tags::{PropertyChoice, TagDefinitions, TagSource, ValueType};
 use ardent_core::view::FieldValue;
 use ardent_format::{FormatPlugin, InstalledPackages, ValuePlugins};
 
-use crate::sync::views::reference_choices::{self, CreationChoices, Targets};
+use crate::sync::views::identity::ReviewedReferences;
+use crate::sync::views::reference_choices::{self, CreationChoices, SourceRevision, Targets};
 use crate::sync::{self, Project, Report, settings, source, tag_definitions};
 use crate::tracked::{Patterns, TrackedFile};
 use crate::{tracked, update, xdg};
 
 enum ReferenceFiles {
-    Listed(Vec<TrackedFile>),
+    Listed(Vec<TrackedFile>, Patterns),
     Scoped(Patterns),
 }
 
@@ -40,7 +42,7 @@ impl ProjectRevision {
         let text = sync::definition_edit::read_config(&path)?;
         if structure::content_hash(text.as_bytes()) != self.0 {
             return Err(io::Error::other(format!(
-                "{} changed during creation. Review the action again.",
+                "{} changed during preparation. Review the action again.",
                 path.display()
             )));
         }
@@ -49,7 +51,7 @@ impl ProjectRevision {
 }
 
 pub(in crate::sync) struct SourceCatalog {
-    root: PathBuf,
+    pub(super) project: Project,
     files: ReferenceFiles,
     formats: Vec<FormatPlugin>,
 }
@@ -61,11 +63,45 @@ impl SourceCatalog {
         active: &dyn Fn() -> bool,
     ) -> io::Result<Cow<'_, [TrackedFile]>> {
         match &self.files {
-            ReferenceFiles::Listed(files) => Ok(Cow::Borrowed(files)),
+            ReferenceFiles::Listed(files, _) => Ok(Cow::Borrowed(files)),
             ReferenceFiles::Scoped(patterns) => Ok(Cow::Owned(
-                patterns.readable_walk(&self.root, scope, active)?.files,
+                patterns
+                    .readable_walk(&self.project.root, scope, active)?
+                    .files,
             )),
         }
+    }
+
+    pub(in crate::sync) fn scan_others(
+        &self,
+        local: &str,
+        staged: Option<&BTreeMap<String, super::StagedSource>>,
+        active: &dyn Fn() -> bool,
+        mut add: impl FnMut(String, Outline, String),
+    ) -> io::Result<()> {
+        let patterns = match &self.files {
+            ReferenceFiles::Listed(_, patterns) | ReferenceFiles::Scoped(patterns) => patterns,
+        };
+        let root = &self.project.root;
+        let walk = patterns.readable_walk(root, None, active)?;
+        if !walk.errors.is_empty() {
+            return Err(io::Error::other(walk.errors.join("\n")));
+        }
+        let mut formats = self.formats.clone();
+        for entry in walk.files.into_iter().filter(|entry| entry.path != local) {
+            if !active() {
+                return Err(io::Error::other("Planning cancelled"));
+            }
+            let bytes = match staged.and_then(|files| files.get(&entry.path)) {
+                Some(stage) => Cow::Borrowed(stage.bytes.as_slice()),
+                None => Cow::Owned(source::read_relative(root, Path::new(&entry.path))?),
+            };
+            let outline = formats[entry.format]
+                .outline(&entry.path, &bytes)
+                .map_err(io::Error::other)?;
+            add(entry.path, outline, structure::content_hash(&bytes));
+        }
+        Ok(())
     }
 
     pub(in crate::sync) fn owner(&self, file: &str) -> Option<&FormatPlugin> {
@@ -76,6 +112,41 @@ impl SourceCatalog {
 }
 
 impl ReferenceSources {
+    pub(super) fn choices(
+        &self,
+        definitions: &TagDefinitions,
+        staged: Option<&BTreeMap<String, super::StagedSource>>,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<CreationChoices> {
+        let catalog = &self.catalog;
+        let files = catalog.tracked(None, active)?;
+        live_choices(
+            &catalog.project.root,
+            &files,
+            &mut catalog.formats.clone(),
+            staged,
+            definitions,
+            active,
+        )
+    }
+
+    /// Select evidence from the very catalog the evaluator read, without discovering owners again.
+    pub(super) fn observe_reads<'a>(
+        &self,
+        reads: impl Iterator<Item = &'a str>,
+        observed: &mut ReviewedReferences,
+    ) -> io::Result<()> {
+        for path in reads {
+            let Some(Ok(choices)) = self.choices.get() else {
+                return Err(io::Error::other(format!(
+                    "Missing catalog observation for {path}"
+                )));
+            };
+            choices.observe_rule_read(path, observed)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn load(
         &self,
         definitions: &TagDefinitions,
@@ -83,18 +154,7 @@ impl ReferenceSources {
         active: &dyn Fn() -> bool,
     ) -> io::Result<&CreationChoices> {
         self.choices
-            .get_or_init(|| {
-                let catalog = &self.catalog;
-                let files = catalog.tracked(None, active)?;
-                live_choices(
-                    &catalog.root,
-                    &files,
-                    &mut catalog.formats.clone(),
-                    staged,
-                    definitions,
-                    active,
-                )
-            })
+            .get_or_init(|| self.choices(definitions, staged, active))
             .as_ref()
             .map_err(|error| io::Error::new(error.kind(), error.to_string()))
     }
@@ -122,8 +182,11 @@ pub(in crate::sync) fn live_choices(
         if let Ok(bytes) = bytes
             && let Ok(outline) = formats[entry.format].outline(&entry.path, &bytes)
         {
-            let revision =
-                super::action_revision(&formats[entry.format], &structure::content_hash(&bytes));
+            let provider = &formats[entry.format];
+            let revision = SourceRevision {
+                action: super::action_revision(provider, &structure::content_hash(&bytes)),
+                provider: provider.revision_hash.clone(),
+            };
             outlines.insert(entry.path.clone(), (outline, revision));
         }
     }
@@ -332,6 +395,10 @@ pub(super) fn precondition_views(defs: &TagDefinitions) -> BTreeSet<&str> {
     if !defs.has_preconditions() {
         return BTreeSet::new();
     }
+    receiver_views(defs)
+}
+
+fn receiver_views(defs: &TagDefinitions) -> BTreeSet<&str> {
     defs.tag_names()
         .filter_map(|id| match defs.tag_source(id) {
             Some(TagSource::View(name)) => Some(name),
@@ -341,7 +408,14 @@ pub(super) fn precondition_views(defs: &TagDefinitions) -> BTreeSet<&str> {
 }
 
 pub(in crate::sync) fn load_precondition_views(dir: &Path, report: &mut Report) -> io::Result<()> {
-    let names = precondition_views(&report.tag_definitions);
+    if !report.tag_definitions.has_preconditions() {
+        return Ok(());
+    }
+    load_receiver_views(dir, report)
+}
+
+pub(super) fn load_receiver_views(dir: &Path, report: &mut Report) -> io::Result<()> {
+    let names = receiver_views(&report.tag_definitions);
     if names.is_empty() {
         return Ok(());
     }
@@ -353,7 +427,7 @@ pub(in crate::sync) fn load_precondition_views(dir: &Path, report: &mut Report) 
         let view = packages
             .load_view(name)
             .map_err(io::Error::other)?
-            .ok_or_else(|| io::Error::other(format!("Missing precondition view {name}")))?;
+            .ok_or_else(|| io::Error::other(format!("Missing view {name}")))?;
         report.views.push(view);
     }
     Ok(())
@@ -429,6 +503,35 @@ pub(in crate::sync) fn tag_references(
     Ok(choices)
 }
 
+pub(in crate::sync) fn verify_providers(
+    project: &Project,
+    mut expected: BTreeMap<String, String>,
+) -> io::Result<()> {
+    let (inputs, _) = catalog_snapshot(project, &|| true)?;
+    let scope = if expected.len() == 1 {
+        expected.keys().next().map(String::as_str)
+    } else {
+        None
+    };
+    let walk = inputs
+        .patterns
+        .readable_walk(&project.root, scope, &|| true)?;
+    for file in walk.files {
+        if let Some(revision) = expected.remove(&file.path)
+            && inputs.formats[file.format].revision_hash != revision
+        {
+            return Err(io::Error::other(format!(
+                "{}: format provider changed. Review the action again.",
+                file.path
+            )));
+        }
+    }
+    if let Some(file) = expected.keys().next() {
+        return Err(io::Error::other(format!("{file}: source is not tracked")));
+    }
+    Ok(())
+}
+
 pub(super) fn format(
     project: &Project,
     file: &str,
@@ -491,11 +594,11 @@ pub(super) fn format(
         choices: OnceCell::new(),
         config: ProjectRevision(structure::content_hash(text.as_bytes())),
         catalog: Rc::new(SourceCatalog {
-            root: root.into(),
+            project: project.clone(),
             files: if scoped {
                 ReferenceFiles::Scoped(patterns)
             } else {
-                ReferenceFiles::Listed(walk.files)
+                ReferenceFiles::Listed(walk.files, patterns)
             },
             formats,
         }),

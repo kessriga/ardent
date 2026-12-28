@@ -112,6 +112,11 @@ absence, in the prepared change. Review and execution must use those observation
 before the first write. The publisher consumes a validated change once. A stale outline alone cannot establish that a
 tag assignment lost its owner. Check the current source.
 
+Treat replacing a source view, deleting it and clearing a move receipt as separate decisions. At each step, finish
+expensive reads under lock, then recheck the file identities and revisions that authorize that step, including absence,
+immediately before changing disk. Repeat the check before a fallback rename. If a check fails, keep the receipt and
+preserve the conflicting edits. Name a moving entry only when the receipt identifies it.
+
 Bind `self` to the current node in a declaration lookup. Resolve a map key such as `self.priority` on the node that
 supplies that map, including a child or descendant. Keep the proposed property separate from the receiver’s existing
 values. Parse action inputs at the boundary. Pass each accepted value and its type to the rule and the writer. Preserve

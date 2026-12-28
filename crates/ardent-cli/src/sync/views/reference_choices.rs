@@ -221,18 +221,23 @@ impl Targets {
     }
 }
 
+pub(in crate::sync) struct SourceRevision {
+    pub action: String,
+    pub provider: String,
+}
+
 /// Resolve explicit reference bindings against current sources, even before the first sync.
 pub(in crate::sync) struct CreationChoices {
     pub(in crate::sync) targets: Targets,
     pub(super) assignments: files::Files,
     pub(super) outlines: Arc<BTreeMap<String, Outline>>,
-    revisions: BTreeMap<String, String>,
+    revisions: BTreeMap<String, SourceRevision>,
     tag_origins: OnceCell<BTreeMap<String, Vec<PathBuf>>>,
 }
 
 impl CreationChoices {
     /// Record the original owner before insertion can give a numbered path to a different node.
-    pub(super) fn observe(
+    pub(in crate::sync) fn observe(
         &self,
         original: &str,
         selected: &str,
@@ -243,7 +248,7 @@ impl CreationChoices {
             .revisions
             .get(&file)
             .ok_or_else(|| io::Error::other(format!("Missing source revision for {file}")))?;
-        review.observe_source(selected, revision);
+        review.observe_source(selected, &revision.action, &revision.provider);
         let origins = self.tag_origins.get_or_init(|| {
             let mut origins = BTreeMap::<_, Vec<_>>::new();
             for (file, stored) in &self.assignments {
@@ -264,6 +269,21 @@ impl CreationChoices {
                 review.observe_tags(path, &self.assignments[path].digest);
             }
         }
+        Ok(())
+    }
+
+    pub(in crate::sync) fn observe_rule_read(
+        &self,
+        path: &str,
+        observed: &mut ReviewedReferences,
+    ) -> io::Result<()> {
+        self.observe(path, path, observed)?;
+        let tags = super::view_path(&outline::source_file(path), TAG_VIEW);
+        let revision = self
+            .assignments
+            .get(&tags)
+            .and_then(|stored| stored.digest.clone());
+        observed.observe_tags(&tags, &revision);
         Ok(())
     }
 
@@ -296,7 +316,7 @@ impl CreationChoices {
 
     pub(in crate::sync) fn from_outlines<'a>(
         root: &Path,
-        sources: BTreeMap<String, (Outline, String)>,
+        sources: BTreeMap<String, (Outline, SourceRevision)>,
         definitions: &TagDefinitions,
         projected: impl Iterator<Item = ProjectedTags<'a>>,
     ) -> io::Result<Self> {

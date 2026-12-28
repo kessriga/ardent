@@ -1,0 +1,14 @@
+[package]
+name = "ardent-actions"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ardent-core.workspace = true
+ardent-eval.workspace = true
+serde_json = "1"
+thiserror = "2"
+
+[lints]
+workspace = true

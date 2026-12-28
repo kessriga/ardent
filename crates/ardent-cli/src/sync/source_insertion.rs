@@ -21,7 +21,7 @@ mod windows_metadata;
 use super::source;
 use crate::{staging::Stage, update};
 pub(super) use ardent_core::layout::RecoveryRequired;
-pub(super) use replacement::Replacement;
+pub(super) use replacement::{Access, Replacement};
 
 pub(super) struct Insertion {
     pub bytes: Vec<u8>,
@@ -276,6 +276,16 @@ impl<'a> Target<'a> {
         Ok(())
     }
 
+    fn recheck_source(&self) -> io::Result<()> {
+        let directory = Directory::open(self.root, self.relative_dir)?;
+        if self.directory.identity()? != directory.identity()?
+            || self.revision.stamp != FileStamp::read(&directory.open_entry(self.name)?)?
+        {
+            return Err(stale());
+        }
+        Ok(())
+    }
+
     pub(super) fn identity(&self) -> io::Result<FileIdentity> {
         FileIdentity::read(self.revision.identity.as_file())
     }
@@ -288,12 +298,11 @@ impl<'a> Target<'a> {
         &self,
         original: &[u8],
         candidate: &[u8],
-        before_write: impl FnOnce() -> io::Result<()>,
+        before_write: impl Fn() -> io::Result<()>,
     ) -> io::Result<()> {
         let staged = self.stage(candidate)?;
         let parent = self.publication_directory()?;
-        before_write()?;
-        staged.publish(self, original)?;
+        staged.publish_project(self, original, || Ok(()), &before_write)?;
         self.sync_published_parent(parent).map_err(Into::into)
     }
 
@@ -420,13 +429,36 @@ fn stale() -> io::Error {
 }
 
 #[derive(PartialEq, Eq)]
-struct Revision {
-    identity: Handle,
+pub(super) struct FileStamp {
+    identity: FileIdentity,
+    pub(super) len: u64,
     // Unix ctime covers permission and ownership changes as well as file contents.
     #[cfg(unix)]
     changed: (i64, i64),
     #[cfg(windows)]
     modified: std::time::SystemTime,
+}
+
+impl FileStamp {
+    pub(super) fn read(file: &File) -> io::Result<Self> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        let metadata = file.metadata()?;
+        Ok(Self {
+            identity: FileIdentity::read(file)?,
+            len: metadata.len(),
+            #[cfg(unix)]
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+            #[cfg(windows)]
+            modified: metadata.modified()?,
+        })
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct Revision {
+    identity: Handle,
+    stamp: FileStamp,
     #[cfg(windows)]
     metadata: windows_metadata::MetadataStamp,
 }
@@ -462,6 +494,50 @@ pub(super) fn open_project_file(root: &Path, relative: &Path) -> io::Result<File
 }
 
 impl Directory {
+    pub(in crate::sync) fn remove_empty_stage(
+        root: &Path,
+        directory: &Path,
+        identity: FileIdentity,
+    ) {
+        let (Some(parent), Some(name)) = (directory.parent(), directory.file_name()) else {
+            return;
+        };
+        let Ok(container) = Directory::open(root, parent) else {
+            return;
+        };
+        let Ok(path) = container.pinned_path() else {
+            return;
+        };
+        if container
+            .open_entry(name)
+            .and_then(|f| FileIdentity::read(&f))
+            .ok()
+            != Some(identity)
+        {
+            return;
+        }
+        // Never follow a substituted ancestor or recursively remove an unexpected entry.
+        let _removed = std::fs::remove_dir(path.join(name));
+        #[cfg(windows)]
+        if _removed.is_ok() {
+            let outer_id = container.file_id();
+            drop(container);
+            if let (Ok(id), Some(name), Ok(base)) = (
+                outer_id,
+                parent.file_name(),
+                Directory::open(root, parent.parent().unwrap_or(parent)),
+            ) && base
+                .open_entry(name)
+                .and_then(|f| FileIdentity::read(&f))
+                .ok()
+                == Some(id)
+                && let Ok(base) = base.pinned_path()
+            {
+                let _ = std::fs::remove_dir(base.join(name));
+            }
+        }
+    }
+
     /// Pin a regular single-link file or a directory without following a symlink.
     pub(in crate::sync) fn open_entry(&self, name: &OsStr) -> io::Result<File> {
         #[cfg(unix)]
@@ -717,20 +793,18 @@ impl Directory {
                 "source must be a writable regular file with one link",
             ));
         }
+        let stamp = FileStamp::read(&file)?;
         // Windows grants reads through the locking handle. The returned identity still comes from the live path.
         let mut reader = locked.unwrap_or(&file);
         reader.rewind()?;
-        if metadata.len() != expected.len() as u64
-            || source::read(reader, metadata.len(), MAX_SOURCE_BYTES)? != expected
+        if stamp.len != expected.len() as u64
+            || source::read(reader, stamp.len, MAX_SOURCE_BYTES)? != expected
         {
             return Err(stale());
         }
         Ok(Revision {
             identity: Handle::from_file(file)?,
-            #[cfg(unix)]
-            changed: (metadata.ctime(), metadata.ctime_nsec()),
-            #[cfg(windows)]
-            modified: metadata.modified()?,
+            stamp,
             #[cfg(windows)]
             metadata: windows_metadata::MetadataStamp::read(&self.path.join(name), &metadata)?,
         })

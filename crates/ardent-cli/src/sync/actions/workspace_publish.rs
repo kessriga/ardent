@@ -96,7 +96,7 @@ impl Exchange {
         drop(captured);
         drop(dir);
         stage.close()?;
-        moves::remove_empty_stage(root, parent, id);
+        Directory::remove_empty_stage(root, parent, id);
         Ok(())
     }
 

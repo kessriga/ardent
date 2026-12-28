@@ -248,6 +248,23 @@ impl<'a> AnchorIndex<'a> {
         self.rebuild_refs(entry, project, Self::resolve_exact);
     }
 
+    /// Recover references in the proposed document without matching a different file's
+    /// fingerprints against this partial index.
+    pub fn resolve_file_refs(
+        &self,
+        entry: &mut ViewEntry,
+        project: Option<&BTreeSet<String>>,
+        file: &str,
+    ) {
+        self.rebuild_refs(entry, project, |index, link| {
+            if outline::source_file(&link.path) == file {
+                index.resolve(link)
+            } else {
+                index.resolve_exact(link)
+            }
+        });
+    }
+
     /// Rebuild the list after a field edit, retaining the metadata of references still present.
     pub fn update_refs_after_edit(
         &self,
@@ -261,7 +278,7 @@ impl<'a> AnchorIndex<'a> {
         &self,
         entry: &mut ViewEntry,
         project: Option<&BTreeSet<String>>,
-        resolve: fn(&Self, &mut Reference) -> Option<&'a str>,
+        resolve: impl Fn(&Self, &mut Reference) -> Option<&'a str>,
     ) {
         let previous: HashMap<_, _> = std::mem::take(&mut entry.refs)
             .into_iter()
@@ -278,6 +295,34 @@ impl<'a> AnchorIndex<'a> {
 }
 
 impl ViewFile {
+    /// Move only authored links with the heading. Leave cached links on untouched entries for sync.
+    pub fn remap_heading(
+        &mut self,
+        paths: &BTreeMap<String, String>,
+        project: Option<&BTreeSet<String>>,
+    ) -> bool {
+        let mut changed = false;
+        for entry in &mut self.entries {
+            let saved = std::mem::take(&mut entry.refs);
+            if !saved.is_empty() {
+                let markers = entry.reference_markers(project);
+                entry.refs = saved
+                    .iter()
+                    .filter(|link| {
+                        link.status == Status::Deleted || markers.contains(link.path.as_str())
+                    })
+                    .cloned()
+                    .collect();
+            }
+            if entry.remap_node_paths(paths, None, project) {
+                changed = true;
+            } else {
+                entry.refs = saved;
+            }
+        }
+        changed
+    }
+
     /// Apply a verified sibling permutation once to links in this file, including project-defined children.
     pub fn remap_node_paths(&mut self, paths: &BTreeMap<String, String>) -> bool {
         self.remap_after_deletion(paths, None, None)
@@ -323,21 +368,42 @@ impl ViewEntry {
         project: Option<&BTreeSet<String>>,
         mut visit: impl FnMut(&str),
     ) {
-        let mut visit = |path: &str| {
+        let mut stored = |path: &str| {
             if !path.starts_with(deleted::PREFIX) {
                 visit(path);
             }
         };
-        visit(&self.anchor.link.path);
+        stored(&self.anchor.link.path);
         for path in &self.disabled_action_candidates {
-            visit(path);
+            stored(path);
         }
         for reference in &self.refs {
-            visit(&reference.path);
+            stored(&reference.path);
         }
-        let mut visit_text = |text: &str| {
+        self.visit_reference_markers(project, visit);
+    }
+
+    /// The targets still named in fields and declarations, even before sync rebuilds `refs`.
+    pub fn reference_markers(&self, project: Option<&BTreeSet<String>>) -> BTreeSet<&str> {
+        let mut markers = BTreeSet::new();
+        self.visit_reference_markers(project, |path| {
+            markers.insert(path);
+        });
+        markers
+    }
+
+    /// Visit each authored marker in field and declaration order.
+    pub fn visit_reference_markers<'a>(
+        &'a self,
+        project: Option<&BTreeSet<String>>,
+        mut visit: impl FnMut(&'a str),
+    ) {
+        let mut visit_text = |text: &'a str| {
             for range in reference_ranges(text) {
-                visit(&text[range]);
+                let path = &text[range];
+                if !path.starts_with(deleted::PREFIX) {
+                    visit(path);
+                }
             }
         };
         for (key, field) in &self.fields {

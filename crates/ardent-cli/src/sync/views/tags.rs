@@ -1,6 +1,6 @@
 //! Project-owned tag assignments participate in ordinary stored view anchor recovery.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -26,6 +26,19 @@ pub(super) fn assignment(
     definitions.assignment_for_entry(type_tag, entry)
 }
 
+pub(super) fn duplicate_assignments<'a>(
+    entries: impl Iterator<Item = &'a ViewEntry>,
+    index: &AnchorIndex<'_>,
+) -> BTreeSet<String> {
+    let mut seen = HashSet::new();
+    entries
+        .filter_map(|entry| {
+            let path = &entry.anchor.link.path;
+            (index.node_type(path).is_some() && !seen.insert(path)).then(|| path.clone())
+        })
+        .collect()
+}
+
 pub(super) fn validate(
     candidates: &mut Candidates,
     definitions: &TagDefinitions,
@@ -33,15 +46,13 @@ pub(super) fn validate(
     values: &ValuePlugins,
     errors: &mut Vec<String>,
 ) -> BTreeSet<String> {
-    let mut counts = BTreeMap::new();
-    for (_, entries) in candidates.iter().filter(|(path, _)| is_tag_file(path)) {
-        for candidate in entries {
-            let node = &candidate.entry.anchor.link.path;
-            if index.node_range(node).is_some() {
-                *counts.entry(node.clone()).or_insert(0_u32) += 1;
-            }
-        }
-    }
+    let conflicts = duplicate_assignments(
+        candidates
+            .iter()
+            .filter(|(path, _)| is_tag_file(path))
+            .flat_map(|(_, entries)| entries.iter().map(|candidate| &candidate.entry)),
+        index,
+    );
     for (path, entries) in candidates.iter_mut().filter(|(path, _)| is_tag_file(path)) {
         for candidate in entries {
             let entry = &candidate.entry;
@@ -89,15 +100,11 @@ pub(super) fn validate(
                     errors.push(message);
                 }
             }
-            if counts.get(node).is_some_and(|count| *count > 1) {
+            if conflicts.contains(node) {
                 candidate.valid = false;
             }
         }
     }
-    let conflicts: BTreeSet<_> = counts
-        .into_iter()
-        .filter_map(|(node, count)| (count > 1).then_some(node))
-        .collect();
     for node in &conflicts {
         let message = duplicate(node);
         if !errors.contains(&message) {

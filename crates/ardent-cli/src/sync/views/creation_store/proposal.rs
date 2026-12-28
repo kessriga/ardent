@@ -285,6 +285,7 @@ impl<'a> ProposedCreation<'a> {
             ..
         } = self.insertion;
         Ok(PreparedEdit {
+            heading: None,
             creation: Some(Box::new(creation)),
             bytes,
             path,
