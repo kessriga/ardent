@@ -1024,8 +1024,7 @@ entries:
     fs::write(&view, &both)?;
     let err = project
         .set_property_at(OLD, None, "name", "Design")
-        .err()
-        .expect("conflicting assignment");
+        .expect_err("conflicting assignment");
     assert!(
         err.to_string().contains("Multiple @tags.yaml entries"),
         "{err}"
